@@ -1,0 +1,89 @@
+# Budokai-3-Recomp .gitignore
+#
+# Rule: no game files, nothing generated from them, and no saves ever go into this repo.
+# Players supply their own disc; game code is generated and compiled on their machine.
+# If you think something here is blocking a file that should be shared, ask first.
+
+# --- Disc images and game executables ---------------------------------------
+*.iso
+*.ISO
+*.bin
+*.BIN
+*.cue
+*.CUE
+*.img
+*.IMG
+*.mdf
+*.mds
+*.nrg
+*.chd
+*.cso
+*.zso
+*.gz
+*.7z
+*.zip
+*.rar
+*.elf
+*.ELF
+SLUS_*
+SLES_*
+SCUS_*
+SCES_*
+SYSTEM.CNF
+
+# --- Extracted disc contents ---------------------------------------------------
+disc/
+disc-*/
+*.afs
+*.AFS
+*.pss
+*.PSS
+*.adx
+*.ADX
+*.sfd
+*.SFD
+*.irx
+*.IRX
+
+# --- Saves and memory cards ----------------------------------------------------
+mc0/
+mc1/
+memcards/
+*.ps2
+*.mcd
+*.mcr
+*.max
+*.psu
+
+# --- Generated game code and build output -------------------------------------
+work/
+generated/
+out/
+build/
+build-*/
+*.o
+*.a
+*.so
+ps2EntryRunner
+ps2EntryRunner.*
+
+# --- Private profiles, traces, logs and crash dumps -----------------------------
+*.profdata
+*.profraw
+*.log
+*.trace
+*.perf
+perf.data*
+core
+core.[0-9]*
+*.core
+screenshots/
+dumps/
+textures/
+
+# --- Editor and OS clutter -----------------------------------------------------
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/
