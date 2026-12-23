@@ -30,29 +30,58 @@ The setup script checks your copy and tells you if it isn't a supported version.
 
 ## Requirements
 
-- Linux on an x86-64 CPU with AVX2 (any Steam Deck, and most PCs from the last ten years).
-- Your own copy of the USA Greatest Hits release, as a disc image.
-- Time for the first build: the game is compiled on your machine, which takes about an hour on a Steam Deck. Later updates to our code are quicker.
+- **Steam Deck** (the only platform tested so far), or a Linux PC with an x86-64 CPU that supports AVX2 (most PCs from the last ten years). On a PC the installer expects Ubuntu 24.04, either installed or in a container.
+- Your own copy of the USA Greatest Hits release (SLUS-20998), as a disc image made from your disc.
+- About 15 GB of free space and an internet connection: the installer downloads the build tools, PS2Recomp and PCSX2's renderer.
+- Time for the first build: the game is compiled on your machine, which takes **60–90 minutes on a Steam Deck** (about 75 in our tests). Keep the Deck plugged in.
 
 ## Installation
 
-You point the guided setup script at your disc image. It:
+Download the latest package from this repository's **Releases** page and unpack it into your home folder (for example `~/budokai3-recomp`), with your disc image next to it.
 
-1. checks the file and identifies the version;
-2. checks your CPU, disk space and memory before starting;
-3. generates the game code from your disc and compiles it (this is the long step);
-4. adds a shortcut so the game appears in Steam's Game Mode.
+**Steam Deck:** follow [docs/INSTALL-STEAMDECK.md](docs/INSTALL-STEAMDECK.md). In short, in Desktop Mode, in Konsole:
 
-Step-by-step commands will be added here with the setup script in the first release.
+```
+distrobox create -n b3 -i ubuntu:24.04
+distrobox enter b3
+cd ~/budokai3-recomp
+./install.sh
+```
+
+The installer:
+
+1. checks your machine (CPU, disk space, memory) before starting;
+2. checks your disc image and refuses anything other than the USA Greatest Hits release;
+3. extracts it (your disc image is only read, never changed);
+4. generates the game code from your disc and compiles it (the long step);
+5. asks two picture questions (shape and resolution) and offers a menu entry you can add to Steam.
+
+If it stops (no internet, full disk), fix the problem and run `./install.sh` again: finished steps are skipped.
+
+The first launch may stutter briefly in the opening movie and the first fight while graphics are prepared. Later starts are smooth.
 
 ## Options
 
-All options are off by default.
+Defaults match the original game (4:3, 1×).
 
 | Option | Choices | Notes |
 |---|---|---|
-| Widescreen | 4:3 (default), 16:10 (Steam Deck), 16:9 (PC/TV), auto | Widens the 3D view. The HUD is stretched in widescreen. |
+| Widescreen | 4:3 (default), 16:10 (fills the Steam Deck screen), 16:9 (PC/TV), auto | Widens the 3D view. Movies keep their original 4:3 shape with side bars. The HUD is stretched in widescreen. |
 | Resolution scaling | 1× (default), 2×, 3× | 2× holds 60 on the Deck. 3× can dip slightly in the heaviest stages. |
+
+To change them: run `./install.sh --settings` in the package folder (no rebuild), or set a Steam launch option (the game's Properties → Launch Options), for example `PS2X_WIDESCREEN=16:10 %command%` or `PS2X_GS_UPSCALE=2 %command%`. A launch option wins over the settings file.
+
+An in-game settings menu is planned for the beta.
+
+## Reporting bugs
+
+Check [KNOWN-ISSUES.md](KNOWN-ISSUES.md) first. Then start the game once with extra diagnostics (`B3_DEBUG=1 ./run.sh` in the game folder, or the Steam launch option `B3_DEBUG=1 %command%`), repeat what went wrong, and open an issue with:
+
+- what you were doing;
+- your hardware (Steam Deck, or your PC's CPU and GPU);
+- the log file, `game/budokai3-log.txt`.
+
+**If the game crashes, the log is especially useful:** it records what the renderer was doing at the moment of the crash.
 
 ## Legal
 
