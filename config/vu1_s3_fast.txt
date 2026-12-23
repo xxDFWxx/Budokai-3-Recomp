@@ -1,0 +1,19 @@
+# Hot stage-3 blocks that get a fast copy (scripts/vu1_s3.py; runtime switch PS2X_VU1_S3_FAST).
+# All entries switched off 2026-12-17: the fast copies were exact (checker clean) but ~1% slower (SD r26 batch D).
+# program  block start   # share of VU1-thread samples (Practice, line profile 2026-12-16)
+# set_a4bd7311 0x0188   # 9.8%
+# practice_top 0x03c0   # 4.7%
+# set_44370f5a 0x0348   # 4.6%
+# practice_top 0x01b8   # 4.2%
+# set_44370f5a 0x0190   # 4.1%
+# set_cd4861d0 0x03d0   # 3.1%
+# set_2c730f37 0x03d0   # 2.9%
+# set_2c730f37 0x0180   # 2.7%
+# set_cd4861d0 0x0180   # 2.6%
+# set_3f513e2b 0x0218   # 1.8%
+# set_a4bd7311 0x0b18   # 1.3%
+# set_a4bd7311 0x03e0   # 1.0%
+# set_c04fb694 0x0180   # 0.9%
+# set_41c24af8 0x0180   # 0.7%
+# 2026-12-17 (round 27): the fast copies above were never entered (Q/P-pending entry condition); fixed, but a
+# "regs" prototype of set_a4bd7311 0x0188 was 22% slower. Optional third column: regs. List kept empty.
