@@ -1,5 +1,5 @@
 #!/bin/bash
-# Budokai 3 Deluxe PS2 recomp: reproducible build inside the Ubuntu 24.04 distrobox on the Steam Deck.
+# Budokai 3 PS2 recomp: reproducible build inside an Ubuntu 24.04 distrobox (Steam Deck) or on Ubuntu 24.04.
 # Re-runnable: every stage skips work that is already done.
 #
 # Usage (inside the container, from this folder):
@@ -26,7 +26,7 @@ UPSTREAM_COMMIT=a25c97a4284aab547cbf6f50758238c8cf4ac827
 CONFIG="$HERE/config/budokai3_ee_v6.toml"
 FUNCTION_MAP="$HERE/ghidra/budokai3_functions_mid.csv"   # lui2 map + 6 PTRMID_ rows (scripts/find_mid_pointer_targets.py)
 ELF_SHA256_GH=6056c2ebc55b6452acc2cc95164a11a4bf7238f095e212f1c47ba4459f7d4379       # Greatest Hits SLUS_209.98 (unmodified; PCSX2 CRC C97EF0A4)
-ELF_SHA256_DELUXE=b3de2d5e17b2374abcc2a61a430752edf862544ad6dad081bba7abd3d96dd81a   # Deluxe Edition Beta 1 mod (same code layout; 2 functions and some data differ)
+ELF_SHA256_DELUXE=b3de2d5e17b2374abcc2a61a430752edf862544ad6dad081bba7abd3d96dd81a   # maintainer's own use only, with B3_ALLOW_DELUXE=1
 JOBS="${JOBS:-4}"
 # PCSX2's GS (GPU renderer, PS2X_GS=pcsx2), built from a sparse checkout; our glue is in gs_pcsx2/.
 PCSX2_URL=https://github.com/PCSX2/pcsx2.git
@@ -52,17 +52,21 @@ packages() {
     sudo apt-get install -y "${missing[@]}"
 }
 
+unsupported_elf() {
+    echo "SLUS_209.98 hash is $1"
+    echo "expected $ELF_SHA256_GH (USA Greatest Hits, SLUS-20998)."
+    echo "The config in config/ only fits that executable."
+    exit 1
+}
 check_elf() {
     stage "0/6 game executable"
     [ -f "$ELF" ] || { echo "not found: $ELF (set B3_ELF)"; exit 1; }
     local sha; sha=$(sha256sum "$ELF" | cut -d' ' -f1)
     case "$sha" in
         "$ELF_SHA256_GH")     echo "ok: $ELF (Greatest Hits)" ;;
-        "$ELF_SHA256_DELUXE") echo "ok: $ELF (Deluxe Edition Beta 1 mod)" ;;
-        *) echo "SLUS_209.98 hash is $sha"
-           echo "expected $ELF_SHA256_GH (Greatest Hits) or $ELF_SHA256_DELUXE (Deluxe Edition Beta 1 mod)."
-           echo "The config in config/ only fits those executables."
-           exit 1 ;;
+        "$ELF_SHA256_DELUXE") [ "${B3_ALLOW_DELUXE:-0}" = 1 ] || unsupported_elf "$sha"
+                              echo "ok: $ELF (B3_ALLOW_DELUXE build)" ;;
+        *) unsupported_elf "$sha" ;;
     esac
 }
 
@@ -113,7 +117,7 @@ recompiler() {
     if [ -x "$WORK/tools-build/ps2xRecomp/ps2_recomp" ] && [ "$(cat "$WORK/tools-build.ok" 2>/dev/null)" = "$want" ]; then
         echo "already built"; return
     fi
-    rm -f "$WORK/tools-build.ok"
+    rm -f "${WORK:?}/tools-build.ok"
     if [ ! -d "$WORK/PS2Recomp-tools/.git" ]; then
         git clone --quiet "$SRC" "$WORK/PS2Recomp-tools"
         (cd "$WORK/PS2Recomp-tools" && git -c advice.detachedHead=false checkout -q "$UPSTREAM_COMMIT")
@@ -137,10 +141,10 @@ generate() {
     fi
     if [ -d "$out" ]; then
         # Keep the previous output for comparison; regenerate into an empty folder.
-        rm -rf "$WORK/generated.prev"; mv "$out" "$WORK/generated.prev"
+        rm -rf "${WORK:?}/generated.prev"; mv "$out" "$WORK/generated.prev"
         echo "inputs changed: previous output kept in $WORK/generated.prev"
     fi
-    rm -f "$WORK/generated.ok"
+    rm -f "${WORK:?}/generated.ok"
     mkdir -p "$out"
     sed -e "s#^input = .*#input = \"$ELF\"#" \
         -e "s#^ghidra_output = .*#ghidra_output = \"$FUNCTION_MAP\"#" \

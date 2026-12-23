@@ -1,13 +1,13 @@
 #!/bin/bash
-# Budokai 3 recomp: player installer (alpha). DRAFT, round 37, not tested yet.
+# Budokai 3 recomp: player installer (alpha). Tested end to end on a Steam Deck from a clean folder (2026-12-23).
 #
 # What it does, in order:
 #   1. checks this machine: Linux, x86-64 CPU with AVX2 (x86-64-v3), Ubuntu 24.04 (on SteamOS: a distrobox), free disk, memory
-#   2. finds your game: a Budokai 3 ISO (USA) or an already extracted disc folder, and checks SLUS_209.98 by checksum
+#   2. finds your game: a Budokai 3 ISO (USA Greatest Hits) or an already extracted disc folder, and checks SLUS_209.98 by checksum
 #   3. extracts the ISO into game/disc (only if needed; your ISO is never changed)
 #   4. backs up your memory cards if the game was installed before
 #   5. builds the game on this machine from your own disc (setup.sh: downloads PS2Recomp and PCSX2's renderer at fixed versions,
-#      applies our patches, translates the game, compiles) - about 30-60 minutes on a Steam Deck
+#      applies our patches, translates the game, compiles) - about 60-90 minutes on a Steam Deck
 #   6. asks two picture questions once (widescreen, resolution) and writes game/settings.txt
 #   7. installs it into game/ and, if you want, adds a menu entry you can add to Steam
 #
@@ -29,7 +29,7 @@ STATE="$GAME/.installed"
 NEED_GB=10            # work/ ~4 GB + disc 2.4 GB + game program 0.5 GB + room for the compiler
 STEPS=7
 ELF_SHA256_GH=6056c2ebc55b6452acc2cc95164a11a4bf7238f095e212f1c47ba4459f7d4379
-ELF_SHA256_DELUXE=b3de2d5e17b2374abcc2a61a430752edf862544ad6dad081bba7abd3d96dd81a
+ELF_SHA256_DELUXE=b3de2d5e17b2374abcc2a61a430752edf862544ad6dad081bba7abd3d96dd81a   # only with B3_ALLOW_DELUXE=1 (maintainer's own use)
 
 # ---------------------------------------------------------------- output helpers
 exec > >(tee -a "$LOG") 2>&1
@@ -37,8 +37,9 @@ T0=$(date +%s); N=0
 step() { N=$((N + 1)); echo; echo "[$N/$STEPS] $*   ($(date +%H:%M), $(( ($(date +%s) - T0) / 60 )) min so far)"; }
 info() { echo "      $*"; }
 die()  { # die "what went wrong" "what to do" ...
-    echo; echo "ERROR: $1"; shift; for l in "$@"; do echo "  -> $l"; done
-    echo "  The full log is in $LOG. Nothing was deleted."; exit 1; }
+    # to stderr: die is also called inside $(check_elf ...), where stdout would swallow the message
+    { echo; echo "ERROR: $1"; shift; for l in "$@"; do echo "  -> $l"; done
+      echo "  The full log is in $LOG. Nothing was deleted."; } >&2; exit 1; }
 ask()  { # ask "question" -> 0 for yes (default no); B3_YES=1 answers yes
     [ "${B3_YES:-0}" = 1 ] && return 0; local a; read -r -p "      $1 [y/N] " a || return 1; [[ "$a" =~ ^[Yy] ]]; }
 
@@ -93,6 +94,13 @@ if [ "${ID:-}" = steamos ] || { [ "${ID:-}" != ubuntu ] && [ -z "${B3_ANY_DISTRO
 fi
 [ "${VERSION_ID:-}" = 24.04 ] || info "NOTE: tested on Ubuntu 24.04; this is ${PRETTY_NAME:-unknown}. Continuing."
 command -v sudo >/dev/null && command -v apt-get >/dev/null || die "sudo and apt-get are needed to install the build tools."
+# A brand-new distrobox has neither python3 (needed to extract the ISO in step 3) nor git; setup.sh installs the rest later.
+early=(); for c in python3 git; do command -v "$c" >/dev/null || early+=("$c"); done
+if [ ${#early[@]} -gt 0 ]; then
+    info "installing ${early[*]} first (sudo; in a distrobox it does not ask for a password)"
+    sudo apt-get update -qq && sudo apt-get install -y -qq "${early[@]}" \
+        || die "could not install ${early[*]}." "Check the internet connection, then run ./install.sh again."
+fi
 mkdir -p "$GAME"
 free_gb=$(df -P -BG "$PKG" | awk 'NR==2 {gsub("G","",$4); print $4}')
 [ "$free_gb" -ge "$NEED_GB" ] || die "only ${free_gb} GB free on the drive with $PKG; the build needs about $NEED_GB GB." \
@@ -124,11 +132,14 @@ check_elf() {  # check_elf FILE -> prints edition, or dies
     local sha; sha=$(sha256sum "$1" | cut -d' ' -f1)
     case "$sha" in
         "$ELF_SHA256_GH") echo "Greatest Hits (USA)" ;;
-        "$ELF_SHA256_DELUXE") echo "Deluxe Edition Beta 1 mod" ;;
-        *) die "this is not a supported Budokai 3 version (SLUS_209.98 checksum $sha)." \
-               "Supported: the USA release SLUS-20998 (Greatest Hits) and the Deluxe Edition Beta 1 mod of it." \
-               "PAL and Japanese versions, and other mods, do not work with this build." ;;
+        "$ELF_SHA256_DELUXE") [ "${B3_ALLOW_DELUXE:-0}" = 1 ] || unsupported "$sha"; echo "Deluxe Edition Beta 1 mod" ;;
+        *) unsupported "$sha" ;;
     esac
+}
+unsupported() {
+    die "this is not a supported Budokai 3 version (SLUS_209.98 checksum $1)." \
+        "Supported: the USA Greatest Hits release, SLUS-20998." \
+        "PAL and Japanese versions, and mods, do not work with this build."
 }
 
 # ---------------------------------------------------------------- 3. extract or copy into game/disc
@@ -188,7 +199,7 @@ else
 fi
 
 # ---------------------------------------------------------------- 5. build (setup.sh installs missing build tools with apt first)
-step "Building the game from your disc (30-60 min on a Steam Deck; sudo may ask for your password once; progress [done/total] below)"
+step "Building the game from your disc (60-90 min on a Steam Deck; sudo may ask for your password once; progress [done/total] below)"
 export B3_PORTABLE=1 B3_ELF="$DISC/SLUS_209.98" B3_TEST="$GAME" JOBS
 "$PKG/setup.sh" all || die "the build failed (see the last lines above)." \
     "Most common: no internet (downloads from github.com), a full disk, or too little memory (try: JOBS=1 ./install.sh)." \
