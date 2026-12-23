@@ -30,9 +30,10 @@ The game is built on your Deck from your own disc. Nothing from the game is in t
 
    The first time takes a few minutes while it sets itself up. Your prompt then ends in `@b3`.
    The container shares your home folder, so the same files are visible inside and outside it.
-5. Download the package and unpack it into your home folder, for example `~/budokai3-recomp`
-   (in Dolphin: right-click the downloaded file > Extract > Extract archive here).
-6. Copy your Budokai 3 ISO into that folder (or note where it is).
+5. Download the package from the GitHub **Releases** page (**Source code (tar.gz)**) and put it in your home folder.
+   In Dolphin: right-click it > Extract > Extract archive here. This makes a folder named after the release, for example
+   `Budokai-3-Recomp-alpha-1`. Rename that folder to `budokai3-recomp` (right-click > Rename), so the paths below match.
+6. Copy your Budokai 3 ISO into `~/budokai3-recomp` (or note where it is).
 7. In Konsole, inside the container:
 
    ```
@@ -70,15 +71,29 @@ The first launch may stutter briefly in the opening and the first fight while gr
 
 ## Updating
 
-Unpack the new package into the same folder (over the old one), then in Konsole:
+Your game, saves and settings live inside `~/budokai3-recomp`, so an update goes into that same folder.
 
-```
-distrobox enter b3
-cd ~/budokai3-recomp
-./install.sh
-```
+1. Back up your saves first. In Konsole:
 
-Your saves are backed up to `backups/` first, and your picture settings are kept.
+   ```
+   B=~/budokai3-saves-$(date +%Y-%m-%d); mkdir -p "$B" && cp -a ~/budokai3-recomp/game/disc/mc0 ~/budokai3-recomp/game/disc/mc1 "$B"/
+   ```
+
+   (or copy the folders `game/disc/mc0` and `mc1` somewhere safe in Dolphin).
+2. Download the new release (**Source code (tar.gz)**) and extract it in your home folder as before. It makes a new folder,
+   for example `Budokai-3-Recomp-alpha-2`. Do not rename this one.
+3. Copy everything inside the new folder into your existing `~/budokai3-recomp`, replacing the old files
+   (Dolphin: open the new folder, select all, copy, paste into `~/budokai3-recomp`, choose **Overwrite All**). Your `game`
+   folder is not in the download, so your saves and settings are not touched. Then delete the new folder.
+4. In Konsole:
+
+   ```
+   distrobox enter b3
+   cd ~/budokai3-recomp
+   ./install.sh
+   ```
+
+   The installer backs up your saves again (to `backups/`), keeps your picture settings, and skips the build steps that are already done.
 
 ## Reporting a bug
 
