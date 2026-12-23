@@ -1,5 +1,5 @@
 #!/bin/bash
-# Budokai 3 recomp: player installer (alpha). Tested end to end on a Steam Deck from a clean folder (2026-12-23).
+# Budokai 3 recomp: player installer (alpha). Tested on a Steam Deck from a clean folder (2026-12-23); first run in a brand-new distrobox still to do.
 #
 # What it does, in order:
 #   1. checks this machine: Linux, x86-64 CPU with AVX2 (x86-64-v3), Ubuntu 24.04 (on SteamOS: a distrobox), free disk, memory
