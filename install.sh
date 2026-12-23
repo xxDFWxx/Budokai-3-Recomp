@@ -94,7 +94,8 @@ if [ "${ID:-}" = steamos ] || { [ "${ID:-}" != ubuntu ] && [ -z "${B3_ANY_DISTRO
 fi
 [ "${VERSION_ID:-}" = 24.04 ] || info "NOTE: tested on Ubuntu 24.04; this is ${PRETTY_NAME:-unknown}. Continuing."
 command -v sudo >/dev/null && command -v apt-get >/dev/null || die "sudo and apt-get are needed to install the build tools."
-# A brand-new distrobox has neither python3 (needed to extract the ISO in step 3) nor git; setup.sh installs the rest later.
+# A brand-new Ubuntu distrobox has no git (checked 2026-12-23); python3, needed to extract the ISO in step 3, is checked too.
+# setup.sh installs the rest of the build tools later.
 early=(); for c in python3 git; do command -v "$c" >/dev/null || early+=("$c"); done
 if [ ${#early[@]} -gt 0 ]; then
     info "installing ${early[*]} first (sudo; in a distrobox it does not ask for a password)"
