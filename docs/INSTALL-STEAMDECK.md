@@ -4,7 +4,7 @@ The game is built on your Deck from your own disc. Nothing from the game is in t
 
 ## What you need
 
-- A Steam Deck with SteamOS 3.5 or newer (distrobox and podman are built in; nothing to install on SteamOS).
+- A Steam Deck with an up-to-date SteamOS (tested on SteamOS 3.9.5, which has distrobox and podman built in; nothing to install on SteamOS).
 - Your own copy of Dragon Ball Z: Budokai 3, USA Greatest Hits (SLUS-20998), as an .iso made from your disc.
   Other versions (PAL, Japanese, mods) are refused by the installer.
 - About 15 GB free on the internal drive (the build needs about 10 GB, the Ubuntu container about 1.5 GB, plus your ISO).
