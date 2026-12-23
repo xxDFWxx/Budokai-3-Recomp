@@ -37,7 +37,7 @@ The setup script checks your copy and tells you if it isn't a supported version.
 
 ## Installation
 
-Download the latest package from this repository's **Releases** page and unpack it into your home folder (for example `~/budokai3-recomp`), with your disc image next to it.
+Download the latest release from this repository's **Releases** page (**Source code (tar.gz)**) and extract it in your home folder. It makes a folder named after the release, such as `Budokai-3-Recomp-alpha-1`: **rename it to `budokai3-recomp`** (once), and put your disc image inside it.
 
 **Steam Deck:** follow [docs/INSTALL-STEAMDECK.md](docs/INSTALL-STEAMDECK.md). In short, in Desktop Mode, in Konsole:
 
@@ -57,6 +57,8 @@ The installer:
 5. asks two picture questions (shape and resolution) and offers a menu entry you can add to Steam.
 
 If it stops (no internet, full disk), fix the problem and run `./install.sh` again: finished steps are skipped.
+
+**Updating:** back up your saves (`game/disc/mc0` and `mc1`), extract the new release, copy everything inside it into your existing `~/budokai3-recomp` folder (overwrite all), then run `./install.sh` again. Your saves and settings live in the `game` folder, which a release never contains. The full steps are in the [install guide](docs/INSTALL-STEAMDECK.md#updating).
 
 The first launch may stutter briefly in the opening movie and the first fight while graphics are prepared. Later starts are smooth.
 
