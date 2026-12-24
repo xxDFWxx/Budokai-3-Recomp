@@ -225,6 +225,7 @@ Ui::Act Ui::menu(const std::vector<Item>& items, int* sel, float x, float y, flo
             if (items[*sel].enabled) break;
         }
     };
+    if (!items[*sel].enabled) step(1);  // never rest on a greyed-out item
     if (in_.up) step(-1);
     if (in_.down) step(1);
     const int visible = std::max(1, static_cast<int>(h / row_h));
