@@ -56,7 +56,8 @@ With `B3_ENGINE=1`, step 7 doesn't write the menu entry (the launcher does). Tes
    - the alpha save import with a real alpha-1 folder.
 6. **Shader warm-up** (design step 5) isn't in the launcher yet: add it as a last install step (a hidden, muted 60 s run), or as `@@B3 STEP` lines from install.sh.
 7. **docs/INSTALL-STEAMDECK.md** is rewritten for Beta 1 on this branch. Check its facts on the Deck: the archive name, "about 15 GB", "60–90 minutes", and that double-clicking `budokai3-launcher` in Dolphin starts it (the executable bit must survive the archive).
-8. **Not done:** cleaning up old downloads after a failed apply; a rollback if `apply_update` fails halfway (it reports which file failed; running the update again fixes it).
+8. **README.md and docs/RELEASING.md** are rewritten for Beta 1 on this branch (players' front page; the hand-upload steps for xxDFWxx). Check every fact in README.md against what Beta 1 actually ships before the merge.
+9. **Not done:** cleaning up old downloads after a failed apply; a rollback if `apply_update` fails halfway (it reports which file failed; running the update again fixes it).
 
 ## Build and test
 
