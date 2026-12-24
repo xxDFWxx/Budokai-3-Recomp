@@ -1,6 +1,7 @@
 #include "update.h"
 
 #include <cctype>
+#include <cstdlib>
 #include <regex>
 
 #include "json.h"
@@ -103,8 +104,11 @@ void snooze(LauncherConfig& c, const ReleaseInfo& r, int64_t now) {
 }
 
 static std::vector<std::string> curl_base() {
-    return {"curl", "-fsSL", "--proto", "=https", "--tlsv1.2", "-H", "Accept: application/vnd.github+json",
-            "-H", "User-Agent: budokai3-recomp-launcher"};
+    std::vector<std::string> a = {"curl", "-fsSL", "--proto", "=https", "--tlsv1.2", "-H", "Accept: application/vnd.github+json",
+                                  "-H", "User-Agent: budokai3-recomp-launcher"};
+    // B3_RELEASES_URL (testing only) may use file:// addresses for an offline update rehearsal.
+    if (std::getenv("B3_RELEASES_URL")) a.erase(a.begin() + 2, a.begin() + 4);
+    return a;
 }
 
 void UpdateCheck::start(const std::string& current_version) {
@@ -113,7 +117,9 @@ void UpdateCheck::start(const std::string& current_version) {
     result_.reset();
     finished_ = failed_ = false;
     auto argv = curl_base();
-    argv.insert(argv.end(), {"--max-time", "8", kReleasesApi});
+    // B3_RELEASES_URL: testing only (a local file:// copy of the releases JSON, to rehearse an update offline).
+    const char* test_url = std::getenv("B3_RELEASES_URL");
+    argv.insert(argv.end(), {"--max-time", "8", test_url ? test_url : kReleasesApi});
     running_ = proc_.start(argv);
     if (!running_) { finished_ = failed_ = true; }
 }

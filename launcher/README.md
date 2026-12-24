@@ -70,4 +70,9 @@ B3_DATA_DIR=/tmp/b3data B3_PROGRAM_DIR=$PWD ./build-launcher/budokai3-launcher  
 Screenshots of one screen with made-up data (for development; players never see this):
 `B3L_SCREEN=settings B3L_SHOT=/tmp/settings.png ./build-launcher/budokai3-launcher` (the names are in `App::debug_screen`).
 
-Environment overrides: `B3_DATA_DIR`, `B3_PROGRAM_DIR`, `B3_GAME_DIR`, `B3_FONT`, `B3_ALLOW_DELUXE=1` (maintainer only).
+Environment overrides: `B3_DATA_DIR`, `B3_PROGRAM_DIR`, `B3_GAME_DIR`, `B3_FONT`, `B3_NO_INHIBIT=1`, `B3_ALLOW_DELUXE=1` (maintainer only).
+
+**Update rehearsal without GitHub** (done in chat 2026-12-24, passed): `B3_RELEASES_URL=file:///path/releases.json` makes the
+launcher read a local copy of the releases JSON, and its asset URLs may be `file://` too. Chat's rehearsal: offer found →
+download → checksum OK → applied (VERSION replaced, a file not in the archive kept); with one byte appended to the archive the
+checksum check refused it and the partial download was removed. Use this for checkpoint 3 instead of a public test release.
