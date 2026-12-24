@@ -1,109 +1,72 @@
-# Installing on a Steam Deck
+# Installing on a Steam Deck (Beta 1)
 
-The game is built on your Deck from your own disc. Nothing from the game is in this package.
+The game is built on your Deck from your own disc. Nothing from the game is in the download, and the launcher never downloads the game.
 
 ## What you need
 
-- A Steam Deck with an up-to-date SteamOS (tested on SteamOS 3.9.5, which has distrobox and podman built in; nothing to install on SteamOS).
-- Your own copy of Dragon Ball Z: Budokai 3, USA Greatest Hits (SLUS-20998), as an .iso made from your disc.
-  Other versions (PAL, Japanese, mods) are refused by the installer.
-- About 15 GB free on the internal drive (the build needs about 10 GB, the Ubuntu container about 1.5 GB, plus your ISO).
-- An internet connection (the installer downloads Ubuntu's build tools, PS2Recomp and PCSX2's renderer).
-- The Deck plugged in: the build takes 60-90 minutes.
+- A Steam Deck with an up-to-date SteamOS. No container, no terminal and no password are needed.
+- Your own copy of Dragon Ball Z: Budokai 3, **USA Greatest Hits** (SLUS-20998), as an `.iso` made from your disc.
+  The launcher checks it and tells you clearly if it's another version (PAL, Japanese, the original USA print, or a mod).
+- About **15 GB** free (the build, the extracted disc files and the game), plus your ISO.
+- An internet connection during setup (it downloads PS2Recomp and PCSX2's graphics renderer at fixed versions).
+- The Deck **plugged in**: setup takes about **60–90 minutes**. The launcher keeps the Deck awake while it builds.
 
-## Steps
+## Install
 
-1. Switch to Desktop Mode (Steam button > Power > Switch to Desktop).
-2. Open Konsole (application menu > System > Konsole).
-3. Create the Ubuntu container (one time; a small download):
-
-   ```
-   distrobox create -n b3 -i ubuntu:24.04
-   ```
-
-   If it asks whether to download the image, answer Y.
-4. Enter it:
-
-   ```
-   distrobox enter b3
-   ```
-
-   The first time takes a few minutes while it sets itself up. Your prompt then ends in `@b3`.
-   The container shares your home folder, so the same files are visible inside and outside it.
-5. Download the package from the GitHub **Releases** page (**Source code (tar.gz)**) and put it in your home folder.
-   In Dolphin: right-click it > Extract > Extract archive here. This makes a folder named after the release, for example
-   `Budokai-3-Recomp-alpha-1`. Rename that folder to `budokai3-recomp` (right-click > Rename), so the paths below match.
-6. Copy your Budokai 3 ISO into `~/budokai3-recomp` (or note where it is).
-7. In Konsole, inside the container:
-
-   ```
-   cd ~/budokai3-recomp
-   ./install.sh
-   ```
-
-   or `./install.sh /path/to/your.iso` if the ISO is somewhere else.
-   - It checks the Deck, extracts the ISO into `game/disc` (your ISO is only read), then builds the game.
-   - sudo does not ask for a password inside the container.
-   - At the end it asks two picture questions (shape: 4:3 / 16:10 / 16:9 / auto; resolution: 1x / 2x / 3x) and whether to add
-     a menu entry. Answer y to the menu entry if you want the game in Steam.
-   - If it stops (no internet, full disk), fix that and run `./install.sh` again: finished parts are skipped.
-8. Leave the container: `exit`.
-
-## Add it to Steam
-
-In Desktop Mode, either:
-- open the application menu, find **Budokai 3 (recomp)** (under Games), right-click it > **Add to Steam**, or
-- open Steam > Games > **Add a Non-Steam Game to My Library** > tick **Budokai 3 (recomp)** > Add Selected Programs.
-
-Back in Game Mode it is in your Library under **Non-Steam**.
-Without Steam: run `~/budokai3-recomp/game/run.sh` in Konsole (outside the container).
+1. Switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
+2. Download **budokai3-recomp-beta-1.tar.xz** from the [Releases page](https://github.com/xxDFWxx/Budokai-3-Recomp/releases).
+   Use the file with that name, not "Source code".
+3. In Dolphin, right-click it > **Extract > Extract archive here**. You get a folder called `budokai3-recomp`.
+   Keep it somewhere permanent, for example your home folder or `~/Games`.
+4. Put your Budokai 3 ISO in **Downloads** (or anywhere on the SD card).
+5. Open the `budokai3-recomp` folder and double-click **budokai3-launcher**.
+6. Follow the screens:
+   - **Find your disc image:** your ISO should be listed. If not, choose **Browse** and go to it.
+   - **Picture shape** and **Resolution:** you can change both later.
+   - **Start building:** leave it running. If it's interrupted (power, sleep), start the launcher again and choose **Resume**.
+   - **Add to Steam:** one button. Then it's in your Library under **Non-Steam** in Game Mode.
+   - Playing the alpha already? The launcher finds your old saves and offers to copy them across (the old folder isn't changed).
+7. Back in **Game Mode**, start **Budokai 3 (Recomp)** from your Library.
 
 The first launch may stutter briefly in the opening and the first fight while graphics are prepared; later starts are smooth.
 
-## Settings
+## Every start after that
 
-- Picture shape and resolution: run `./install.sh --settings` in the package folder (no rebuild; works inside or outside
-  the container), or set a Steam launch option (game > Properties > Launch Options), for example
-  `PS2X_WIDESCREEN=16:9 %command%` or `PS2X_GS_UPSCALE=2 %command%`. A launch option wins over the settings file.
-- Controls: Deck controller (A = Cross, B = Circle, X = Square, Y = Triangle, menu button = Start, view button = Select);
-  keyboard: Enter = Start, X = Cross, C = Circle, Z = Square, V = Triangle, arrow keys.
-- Saves are in `game/disc/mc0` and `mc1`. Copy them somewhere safe now and then.
+Starting it goes **straight into the game**. **Hold Select (or B) while it starts** to open the start screen instead:
 
-## Updating
+- **Settings:** picture shape, resolution, "Always show this screen", update checks, Bug report mode, rebuild, uninstall.
+- **Updates:** see below.
+- **Saves:** back up now, restore a backup, import saves from an older install.
+- **Help and logs:** copy your logs to the Desktop for a bug report.
 
-Your game, saves and settings live inside `~/budokai3-recomp`, so an update goes into that same folder.
+A Steam launch option still wins over the settings (game > Properties > Launch Options), for example `PS2X_WIDESCREEN=16:9 %command%`.
 
-1. Back up your saves first. In Konsole:
+## Updates
 
-   ```
-   B=~/budokai3-saves-$(date +%Y-%m-%d); mkdir -p "$B" && cp -a ~/budokai3-recomp/game/disc/mc0 ~/budokai3-recomp/game/disc/mc1 "$B"/
-   ```
+When a new version is out, the launcher tells you when you start the game: what's new, the download size, and **Update now** or **Not now**. It never downloads anything unless you choose Update now. It then backs up your saves, checks the download, and rebuilds (a few minutes, or up to an hour if the game code changed).
 
-   (or copy the folders `game/disc/mc0` and `mc1` somewhere safe in Dolphin).
-2. Download the new release (**Source code (tar.gz)**) and extract it in your home folder as before. It makes a new folder,
-   for example `Budokai-3-Recomp-alpha-2`. Do not rename this one.
-3. Copy everything inside the new folder into your existing `~/budokai3-recomp`, replacing the old files
-   (Dolphin: open the new folder, select all, copy, paste into `~/budokai3-recomp`, choose **Overwrite All**). Your `game`
-   folder is not in the download, so your saves and settings are not touched. Then delete the new folder.
-4. In Konsole:
+To stop it checking: Settings > Check for updates > Off.
 
-   ```
-   distrobox enter b3
-   cd ~/budokai3-recomp
-   ./install.sh
-   ```
+## Where your things are
 
-   The installer backs up your saves again (to `backups/`), keeps your picture settings, and skips the build steps that are already done.
+- Your game, saves, settings and logs: `~/.local/share/budokai3-recomp/` (a hidden folder; in Dolphin press Ctrl+H to show it).
+- Saves: `game/disc/mc0` and `mc1` in there. Backups (made before every install, update and restore): `save-backups/`.
+- The program: the `budokai3-recomp` folder you extracted. Updates replace its files; they never touch your saves.
 
-## Reporting a bug
+## Controls
 
-Start the game once with extra diagnostics, do what caused the problem, then attach `game/budokai3-log.txt`:
-- from Konsole: `B3_DEBUG=1 ~/budokai3-recomp/game/run.sh`
-- or from Steam: set the launch option `B3_DEBUG=1 %command%` (remove it again afterwards).
+Deck controller: A = Cross, B = Circle, X = Square, Y = Triangle, menu button = Start, view button = Select.
+Keyboard: Enter = Start, X = Cross, C = Circle, Z = Square, V = Triangle, arrow keys.
 
-## Uninstalling
+## Uninstall
 
-1. Copy `game/disc/mc0` and `mc1` somewhere if you want to keep your saves.
-2. Remove the game from Steam (Library > the game > Manage > Remove non-Steam game from your library).
-3. Delete the `~/budokai3-recomp` folder and the menu entry `~/.local/share/applications/budokai3-recomp.desktop`.
-4. Remove the container: `distrobox rm b3`.
+Hold Select while starting > Settings > **Uninstall**. You choose whether to keep your saves (kept by default).
+Then delete the `budokai3-recomp` folder, and remove the shortcut in Steam (Manage > Remove non-Steam game). Your ISO is never touched.
+
+## Something wrong?
+
+See [KNOWN-ISSUES.md](../KNOWN-ISSUES.md) first. Then: Settings > **Bug report mode** On, play until it goes wrong, then Help and logs > **Copy the logs to the Desktop**, and open an issue on GitHub with them attached. Never attach game files.
+
+## Only download from here
+
+The only official source is **github.com/xxDFWxx/Budokai-3-Recomp**. There is no Windows version yet, so any `.exe` claiming to be this is fake. The launcher never asks for account details or passwords.
