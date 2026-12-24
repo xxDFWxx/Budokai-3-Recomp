@@ -218,6 +218,24 @@ static void test_saves_and_paths(const fs::path& tmp) {
     CHECK(found_goku);
     SaveBackup outside{"/etc", "x", 0};
     CHECK(!restore_saves(outside, &err));
+    // An alpha install somewhere under the home folder: found, imported, left unchanged.
+    const fs::path alpha = tmp / "home" / "budokai3-recomp" / "game";
+    fs::create_directories(alpha / "disc" / "mc0" / "BASLUS-20998");
+    { std::ofstream f(alpha / ".installed"); f << "version=alpha-1\n"; }
+    { std::ofstream f(alpha / "disc" / "mc0" / "BASLUS-20998" / "save.bin"); f << "vegeta"; }
+    fs::create_directories(tmp / "home" / "empty-install" / "game" / "disc" / "mc0");
+    { std::ofstream f(tmp / "home" / "empty-install" / "game" / ".installed"); f << "version=alpha-1\n"; }
+    auto found = find_alpha_installs({tmp / "home", tmp / "data"});
+    CHECK(found.size() == 1 && found[0] == fs::weakly_canonical(alpha));  // not the empty one, not our own game folder
+    CHECK(import_alpha_saves(alpha, &err));
+    CHECK(read_file(card_dir(0) / "BASLUS-20998" / "save.bin").value_or("") == "vegeta");
+    CHECK(read_file(alpha / "disc" / "mc0" / "BASLUS-20998" / "save.bin").value_or("") == "vegeta");  // old one untouched
+    bool have_from_alpha = false, have_before_import = false;
+    for (const auto& x : list_backups()) {
+        if (x.label.find("from alpha") != std::string::npos) have_from_alpha = true;
+        if (x.label.find("before import") != std::string::npos) have_before_import = true;
+    }
+    CHECK(have_from_alpha && have_before_import);
 }
 
 int main() {

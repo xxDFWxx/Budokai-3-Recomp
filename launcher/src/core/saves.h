@@ -25,4 +25,12 @@ std::vector<SaveBackup> list_backups();            // newest first
 bool restore_saves(const SaveBackup& b, std::string* err);
 // Byte-for-byte comparison of two folders (same files, same contents).
 bool same_tree(const fs::path& a, const fs::path& b);
+
+// Alpha installs (install.sh's <package>/game with .installed and saves in disc/mc0, mc1), so their saves can be
+// brought across. Looks a few folders deep under 'roots' (default: home, Downloads, Desktop, Games, SD cards).
+// Only folders whose cards hold files; never our own game folder.
+std::vector<fs::path> find_alpha_installs(const std::vector<fs::path>& roots = {}, int max_depth = 3);
+// Copies an alpha install's cards into ours. Our current cards are backed up first; a copy of the imported cards
+// also goes into the backups ("from-alpha"). The old folder is only read.
+bool import_alpha_saves(const fs::path& old_game, std::string* err);
 }  // namespace b3

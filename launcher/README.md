@@ -5,7 +5,7 @@ One program that is both the installer and the start screen. Written in chat on 
 
 ## What works now (tested in the cloud workspace, not on a Deck yet)
 
-- **Core (`src/core/`)**, covered by `b3launcher_tests` (73 checks, clean under ASan/UBSan):
+- **Core (`src/core/`)**, covered by `b3launcher_tests` (78 checks, clean under ASan/UBSan):
   - ISO 9660 reader; finds `SLUS_209.98`, checks its SHA-256 against the Greatest Hits value (the same value as install.sh), and reads `SYSTEM.CNF` so a European/Japanese disc gets a clear message. It only reads the ISO.
   - Disc finder: `*.iso` over 1.5 GB in Downloads, Games, Desktop, Documents, Emulation, home, `/run/media/*` (SD cards), and the program folder and its parent. Names containing "budokai" come first, then the newest.
   - System checks: x86-64-v3 flags, free space, memory (the same limits as install.sh).
@@ -13,6 +13,8 @@ One program that is both the installer and the start screen. Written in chat on 
   - Install runner: starts `install.sh` with `B3_ENGINE=1 B3_YES=1 B3_GAME_DIR=…`, reads its output without blocking, and works out the progress, the status line and a time estimate (from the compile rate, so resumed builds estimate correctly). Logs go to `logs/install-<stamp>.txt`. Stopping it kills the whole process group.
   - Update check (notify only): the GitHub releases API through `curl`, skipping drafts and releases without a launcher archive (so the alpha releases are ignored); "Not now" snoozes that version for a day. Download only after "Update now", checked against the `.sha256` asset, then unpacked safely (one top folder, no `..`, no absolute paths) and copied file by file (each old file is removed first, so the running launcher isn't overwritten in place).
   - Saves: backups of `game/disc/mc0` and `mc1` into `save-backups/<stamp>-<reason>/`, checked byte for byte. Restore backs up the current cards first. Every delete is checked with `is_inside()`.
+  - Alpha saves: finds alpha installs (`<folder>/game/.installed` with files in `game/disc/mc0` or `mc1`, up to 3 folders deep in home, Downloads, Desktop, Games, Documents and SD cards) and copies their cards in after checking them. It's offered after the first install when the new cards are empty, and in Saves → "Import saves from an older install". The old folder is only read; a "from-alpha" copy goes into the backups too.
+  - Sleep: the build runs under `systemd-inhibit --what=sleep:idle` when a quick test inhibit works (`B3_NO_INHIBIT=1` turns it off).
   - Steam: `steamos-add-to-steam` on a `.desktop` entry named **Budokai 3 (Recomp)**. Starting the game replaces the launcher process with `game/run.sh` (`execl`), so Steam keeps tracking it.
 - **Screens (`src/ui/`)**: raylib only (no ImGui), on a fixed 1280x800 canvas scaled to the window. Controller first: D-pad/stick, A, B, X, Select; keyboard and mouse too. All the screens render under Xvfb (the screenshots are in chat): welcome, find disc, browse, checking, wrong disc, system problems, picture shape, resolution, confirm, installing, failed, add to Steam, done, start, settings, update offer, downloading, saves, restore, help, uninstall dialogs, splash.
 - **Binary**: needs only libc and libm (GLFW loads X11 and GL at run time; libstdc++ is static). Built here against glibc 2.38; the shipped build should target glibc 2.34 with Zig, like the runtime.
@@ -50,7 +52,8 @@ With `B3_ENGINE=1`, step 7 doesn't write the menu entry (the launcher does). Tes
    - the hand-over to the game: the launcher closes its window and execs run.sh; gamescope should switch focus to the game window;
    - `steamos-add-to-steam` with the `.desktop` file: check the shortcut gets the name "Budokai 3 (Recomp)" (if Steam names it after the file, switch to a `budokai3-recomp` wrapper script named after the game);
    - fonts: `fc-match` picks the system sans font; the fallback list has SteamOS's Noto and DejaVu paths;
-   - sleep during the install (consider wrapping install.sh with `systemd-inhibit --what=sleep:idle`).
+   - sleep during the install: check that systemd-inhibit blocks it in Game Mode (Steam may suspend on its own);
+   - the alpha save import with a real alpha-1 folder.
 6. **Shader warm-up** (design step 5) isn't in the launcher yet: add it as a last install step (a hidden, muted 60 s run), or as `@@B3 STEP` lines from install.sh.
 7. **Not done:** cleaning up old downloads after a failed apply; a rollback if `apply_update` fails halfway (it reports which file failed; running the update again fixes it).
 

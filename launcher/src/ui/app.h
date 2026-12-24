@@ -54,6 +54,8 @@ private:
     void play();
     void restart_self();
     void apply_downloaded_update();
+    // Offers the alpha's saves (if any); 'then' runs afterwards either way.
+    void offer_alpha_import(bool ask_when_none, std::function<void()> then);
     std::string installed_version() const;
 
     // screens

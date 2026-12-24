@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "sha256.h"
 #include "util.h"
@@ -116,6 +117,83 @@ bool restore_saves(const SaveBackup& b, std::string* err) {
         if (fs::exists(to, ec) && is_inside(to, game_dir())) fs::remove_all(to, ec);
         fs::rename(tmp, to, ec);
         if (ec) { if (err) *err = "Couldn't put the restored card in place: " + ec.message() + ". Your previous saves are in " + before.string(); return false; }
+    }
+    return true;
+}
+static bool card_slot_has_files(const fs::path& game, int slot) {
+    return dir_has_files(game / "disc" / ("mc" + std::to_string(slot)));
+}
+
+std::vector<fs::path> find_alpha_installs(const std::vector<fs::path>& roots_in, int max_depth) {
+    std::vector<fs::path> roots = roots_in;
+    if (roots.empty()) {
+        const fs::path h = home_dir();
+        roots = {h, h / "Downloads", h / "Desktop", h / "Games", h / "Documents"};
+        std::error_code ec;
+        for (const char* base : {"/run/media", "/media"})
+            for (auto& e : fs::directory_iterator(base, fs::directory_options::skip_permission_denied, ec))
+                if (e.is_directory(ec)) roots.push_back(e.path());
+    }
+    std::vector<fs::path> out;
+    std::set<std::string> seen;
+    std::error_code ec;
+    const fs::path ours = fs::weakly_canonical(game_dir(), ec);
+    struct Item { fs::path p; int depth; };
+    std::vector<Item> stack;
+    for (const auto& r : roots) stack.push_back({r, 0});
+    size_t visited = 0;
+    while (!stack.empty() && visited < 3000) {
+        Item cur = stack.back();
+        stack.pop_back();
+        const fs::path canon = fs::weakly_canonical(cur.p, ec);
+        if (ec || !seen.insert(canon.string()).second) continue;
+        visited++;
+        const fs::path g = canon / "game";
+        if (fs::exists(g / ".installed", ec) && fs::weakly_canonical(g, ec) != ours &&
+            (card_slot_has_files(g, 0) || card_slot_has_files(g, 1)))
+            out.push_back(g);
+        if (cur.depth >= max_depth) continue;
+        for (auto& e : fs::directory_iterator(canon, fs::directory_options::skip_permission_denied, ec)) {
+            const std::string n = e.path().filename().string();
+            if (n.empty() || n[0] == '.' || e.is_symlink(ec) || !e.is_directory(ec)) continue;
+            if (n == "steamapps" || n == "compatdata" || n == "work" || n == "disc" || n == "budokai3-recomp-data") continue;
+            stack.push_back({e.path(), cur.depth + 1});
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+bool import_alpha_saves(const fs::path& old_game, std::string* err) {
+    std::error_code ec;
+    if (!card_slot_has_files(old_game, 0) && !card_slot_has_files(old_game, 1)) {
+        if (err) *err = "That install has no saves.";
+        return false;
+    }
+    if (cards_have_data() && !backup_saves("before-import", nullptr, err)) return false;
+    // Keep a checked copy of the imported cards in the backups first.
+    const fs::path keep = backups_dir() / (now_stamp() + "-from-alpha");
+    fs::create_directories(keep, ec);
+    for (int slot : {0, 1}) {
+        const fs::path from = old_game / "disc" / ("mc" + std::to_string(slot));
+        if (!fs::exists(from, ec)) continue;
+        const fs::path k = keep / ("mc" + std::to_string(slot));
+        fs::copy(from, k, fs::copy_options::recursive, ec);
+        if (ec || !same_tree(from, k)) { if (err) *err = "Copying the old saves failed; nothing was changed."; return false; }
+    }
+    for (int slot : {0, 1}) {
+        const fs::path from = keep / ("mc" + std::to_string(slot));
+        if (!fs::exists(from, ec)) continue;
+        const fs::path to = card_dir(slot);
+        const fs::path tmp = to.parent_path() / (to.filename().string() + ".importing");
+        fs::create_directories(to.parent_path(), ec);
+        if (is_inside(tmp, game_dir())) fs::remove_all(tmp, ec);
+        fs::copy(from, tmp, fs::copy_options::recursive, ec);
+        if (ec || !same_tree(from, tmp)) { if (err) *err = "Copying the old saves failed; your current saves were not changed."; return false; }
+        if (fs::exists(to, ec) && is_inside(to, game_dir())) fs::remove_all(to, ec);  // backed up above
+        fs::rename(tmp, to, ec);
+        if (ec) { if (err) *err = "Couldn't put the imported card in place: " + ec.message(); return false; }
     }
     return true;
 }

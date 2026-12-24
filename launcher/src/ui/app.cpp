@@ -146,6 +146,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "done") go(Screen::Done);
     else if (name == "splash") go(Screen::Splash);
     else if (name == "steam") go(Screen::AddToSteam);
+    else if (name == "import") { go(Screen::Saves, 2); offer_alpha_import(true, nullptr); }
     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
     else if (name == "uninstall") {
@@ -482,8 +483,12 @@ void App::finish_install() {
         if (install_is_update_) cfg_.rebuild_pending = false;
         save_cfg();
         done_title_ = install_is_update_ ? "Updated to " + b3::program_version() : "Ready to play";
-        if (!install_is_update_ && !b3::started_from_steam()) go(Screen::AddToSteam);
-        else go(Screen::Done);
+        auto next = [this] {
+            if (!install_is_update_ && !b3::started_from_steam()) go(Screen::AddToSteam);
+            else go(Screen::Done);
+        };
+        if (!install_is_update_ && !b3::cards_have_data()) offer_alpha_import(false, next);
+        else next();
     } else {
         go(Screen::InstallFailed);
     }
@@ -576,6 +581,30 @@ void App::draw_done() {
         else go(Screen::Start);
     }
     ui_.prompts({{"A", "Select"}});
+}
+
+void App::offer_alpha_import(bool ask_when_none, std::function<void()> then) {
+    const auto found = b3::find_alpha_installs();
+    if (found.empty()) {
+        if (ask_when_none)
+            message("No older install found", "Looked in your home folder, Downloads, Desktop, Games and SD cards for an "
+                    "alpha install with saves (a folder with game/disc/mc0 in it).", then);
+        else if (then) then();
+        return;
+    }
+    Dialog d;
+    d.title = "Bring your saves across?";
+    d.body = "Found saves from an earlier version in:\n" + found[0].parent_path().string() +
+             (found.size() > 1 ? "\n(" + std::to_string(found.size() - 1) + " more found; this is the first)" : "") +
+             "\n\nCopy them here? The old folder isn't changed, and any saves already here are backed up first.";
+    d.buttons = {"Copy my saves", "Not now"};
+    d.on_choice = [this, found, then](int i) {
+        if (i != 0) { if (then) then(); return; }
+        std::string err;
+        if (b3::import_alpha_saves(found[0], &err)) message("Saves copied", "Your saves from the earlier version are here now.", then);
+        else message("Saves not copied", err, then);
+    };
+    dialog(std::move(d));
 }
 
 // ---------------------------------------------------------------- start screen and menus
@@ -745,6 +774,7 @@ void App::draw_saves() {
     std::vector<Ui::Item> items = {
         {"Back up now", "", false, b3::cards_have_data()},
         {"Restore a backup", std::to_string(backups.size()), false, !backups.empty()},
+        {"Import saves from an older install", "", false, true, "For example the alpha's game/disc/mc0"},
         {"Open the backups folder", "", false, !b3::in_game_mode(), b3::backups_dir().string()},
         {"Back"},
     };
@@ -756,7 +786,8 @@ void App::draw_saves() {
             if (b3::backup_saves("manual", &out, &err)) message("Saves backed up", "Copied and checked: " + out.string());
             else message("Backup failed", err);
         } else if (sel_ == 1) go(Screen::RestoreList);
-        else if (sel_ == 2) { std::error_code ec; fs::create_directories(b3::backups_dir(), ec); b3::open_external(b3::backups_dir().string()); }
+        else if (sel_ == 2) offer_alpha_import(true, nullptr);
+        else if (sel_ == 3) { std::error_code ec; fs::create_directories(b3::backups_dir(), ec); b3::open_external(b3::backups_dir().string()); }
         else go(Screen::Start, 3);
     } else if (ui_.in().back) go(Screen::Start, 3);
     ui_.prompts({{"A", "Select"}, {"B", "Back"}});

@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <regex>
 
 #include "util.h"
@@ -151,7 +152,15 @@ bool InstallRun::start(const std::filesystem::path& program_dir, const std::file
         {"B3_GAME_DIR", game_dir.string()},
     };
     if (debug) env["B3_DEBUG"] = "1";
-    std::vector<std::string> argv = {"/bin/bash", script.string()};
+    std::vector<std::string> argv;
+    // Keep the machine awake while it builds (SteamOS: logind). Only if a quick test inhibit works here,
+    // so a machine without logind still builds.
+    if (std::getenv("B3_NO_INHIBIT") == nullptr && std::filesystem::exists("/usr/bin/systemd-inhibit") &&
+        run_and_wait({"systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=Budokai 3 (Recomp)",
+                      "--why=test", "true"}, nullptr, 5) == 0)
+        argv = {"systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=Budokai 3 (Recomp)",
+                "--why=Building the game"};
+    argv.insert(argv.end(), {"/bin/bash", script.string()});
     if (!disc.empty()) argv.push_back(disc.string());
     if (!proc_.start(argv, env, program_dir.string())) {
         if (err) *err = "couldn't start install.sh";
