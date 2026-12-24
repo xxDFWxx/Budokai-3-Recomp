@@ -85,6 +85,14 @@ Check [KNOWN-ISSUES.md](KNOWN-ISSUES.md) first. Then start the game once with ex
 
 **If the game crashes, the log is especially useful:** it records what the renderer was doing at the moment of the crash.
 
+## Staying safe
+
+- **The only official source is [github.com/xxDFWxx/Budokai-3-Recomp](https://github.com/xxDFWxx/Budokai-3-Recomp).** Don't download this project from anywhere else: re-uploads on other sites, Discord, file hosts or video descriptions may contain malware.
+- **This project never asks you to download a game.** You make the disc image from your own disc. Sites offering game downloads are a common source of malware.
+- **There is no Windows version yet.** Any `.exe` claiming to be this port is fake.
+- **The installer never asks for your Steam, GitHub or other account details**, and inside the container it doesn't need a password.
+- Future releases will come with checksums so you can confirm your download is genuine.
+
 ## Legal
 
 - This is an unofficial fan project. It is **not affiliated with, endorsed by or sponsored by** Bandai Namco, Dimps, Toei Animation, Bird Studio or Shueisha. Dragon Ball Z and Budokai are trademarks of their respective owners.
