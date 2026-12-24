@@ -34,11 +34,14 @@ ELF_SHA256_DELUXE=b3de2d5e17b2374abcc2a61a430752edf862544ad6dad081bba7abd3d96dd8
 # ---------------------------------------------------------------- output helpers
 exec > >(tee -a "$LOG") 2>&1
 T0=$(date +%s); N=0
-step() { N=$((N + 1)); echo; echo "[$N/$STEPS] $*   ($(date +%H:%M), $(( ($(date +%s) - T0) / 60 )) min so far)"; }
+# B3_ENGINE=1 (set by the launcher): also print machine-readable @@B3 lines (launcher/README.md, "Engine protocol").
+step() { N=$((N + 1)); echo; [ "${B3_ENGINE:-0}" = 1 ] && echo "@@B3 STEP $N $STEPS ${*%%(*}"
+         echo "[$N/$STEPS] $*   ($(date +%H:%M), $(( ($(date +%s) - T0) / 60 )) min so far)"; }
 info() { echo "      $*"; }
 die()  { # die "what went wrong" "what to do" ...
     # to stderr: die is also called inside $(check_elf ...), where stdout would swallow the message
-    { echo; echo "ERROR: $1"; shift; for l in "$@"; do echo "  -> $l"; done
+    { echo; [ "${B3_ENGINE:-0}" = 1 ] && { echo "@@B3 ERROR $1"; for l in "${@:2}"; do echo "@@B3 HINT $l"; done; }
+      echo "ERROR: $1"; shift; for l in "$@"; do echo "  -> $l"; done
       echo "  The full log is in $LOG. Nothing was deleted."; } >&2; exit 1; }
 ask()  { # ask "question" -> 0 for yes (default no); B3_YES=1 answers yes
     [ "${B3_YES:-0}" = 1 ] && return 0; local a; read -r -p "      $1 [y/N] " a || return 1; [[ "$a" =~ ^[Yy] ]]; }
@@ -216,7 +219,8 @@ picture_settings
 # ---------------------------------------------------------------- 7. shortcut
 step "Menu entry and Steam"
 desk="$HOME/.local/share/applications/budokai3-recomp.desktop"
-if ask "Add a menu entry (so you can add the game to Steam)?"; then
+if [ "${B3_ENGINE:-0}" = 1 ]; then info "the launcher adds the Steam shortcut itself"
+elif ask "Add a menu entry (so you can add the game to Steam)?"; then
     mkdir -p "$(dirname "$desk")"
     printf '[Desktop Entry]\nType=Application\nName=Budokai 3 (recomp)\nComment=Dragon Ball Z Budokai 3, built from your own disc\nExec="%s"\nPath=%s\nTerminal=false\nCategories=Game;\n' \
         "$GAME/run.sh" "$GAME" > "$desk"
@@ -229,3 +233,5 @@ info "writing everything to the drive (sync; can take a minute after a big insta
 sync
 echo; echo "== Done in $(( ($(date +%s) - T0) / 60 )) min. Start the game with: $GAME/run.sh (on SteamOS itself, outside the distrobox)."
 echo "   Your saves are in $DISC/mc0. Log of this install: $LOG"
+[ "${B3_ENGINE:-0}" = 1 ] && echo "@@B3 DONE"
+exit 0
