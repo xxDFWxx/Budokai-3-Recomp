@@ -23,6 +23,12 @@ CENSUS = _os.environ.get("VU1_S3_CENSUS") == "1"
 # path); nostall: no per-pair stall check for register dependencies (DIV/EFU/XGKICK waits kept).
 EXP = set(x for x in _os.environ.get("VU1_S3_EXP", "").split(",") if x)
 EXP_PROG = _os.environ.get("VU1_S3_EXP_PROG", "")
+# Write horizon in stage-3 code (2026-12-25, generator option, default off): VU1_S3_HORIZON=1 emits, for each pair
+# that writes a register, the cycle the interpreter's queued write would land (s2NoteLanding), so a program that
+# ends with such a write in flight ends on the interpreter's cycle. Stage 2 always does this (vu1_aot_shared.h).
+# Off by default: chat's tests found no stage-3 case where it changes anything (99,300 offline runs and 7.3 million
+# translated pairs with sliced resumes, 0 mismatches either way), and it adds a compare per writing pair.
+HORIZON = _os.environ.get("VU1_S3_HORIZON") == "1"
 
 from vu1_decode import (decode_pair, lower_name, upper_special, lane, FT, FS, FD, VIT, VIS, VID, DEST,
                         P_BRANCH, P_FDIV, P_EFU, P_XGKICK, P_LSU, FMAC_LATENCY)
@@ -1086,6 +1092,24 @@ def _program_s3(idx, name, addr, data, upper_code, plan, info):
             for c in range(4):
                 if p.uu.acc_write & lane(c):
                     body.append(f"    vu.m_accReady[{c}] = cyc + 1u;")
+            # Write horizon (2026-12-25, vu1_aot_shared.h s2NoteLanding): the latest cycle at which the interpreter's
+            # queue entries for this pair would land, so a program that ends with them in flight ends when the
+            # interpreter's does. Same conditions as its queueVfWrite / queueAccWrite / queueViWrite calls: upper VF
+            # write; lower VF write only when it is a different register; ACC (latency 1); the lowest VI written.
+            land = []
+            if HORIZON and uw_reg and uw_lanes:
+                land.append(p.uu.vf_write_latency())
+            if HORIZON and not p.i_bit:
+                lw_reg, lw_lanes = lu.vf_write
+                if lw_reg and lw_lanes and p.suppressed != lw_reg and lw_reg != uw_reg:
+                    land.append(lu.vf_write_latency())
+                vw = lu.vi_write & 0xFFFE
+                if vw:
+                    land.append(lu.vi_write_latency())
+            if HORIZON and p.uu.acc_write:
+                land.append(1)
+            if land:
+                body.append(f"    s2NoteLanding(cyc + {max(land)}u);")
             body.append("}")
             # ---- plan step d2: lanes known to hold values norm() leaves unchanged
             kn = st["known"]

@@ -123,10 +123,19 @@ int main(int argc, char **argv)
     const int runsPerEntry = std::atoi(argv[2]);
     std::vector<Image> images = findImages(elf);
 
-    g_offlineTest = true; // nothing goes to a GS
     PS2Memory *mem = new PS2Memory();
     mem->initialize();
     GS *gs = new GS();
+    if (argc > 3 && std::strcmp(argv[3], "offline") == 0)
+    {
+        // The runtime's own offline test (PS2X_VU1_OFFLINE_TEST=n, PS2X_VU1_DIFF=arch): every translated program
+        // from each entry, n random states each; it starts at the first VU1 program start and ends the process.
+        VU1Interpreter v(VU1Interpreter::Unit::VU1);
+        v.execute(mem->getVU1Code(), PS2_VU1_CODE_SIZE, mem->getVU1Data(), PS2_VU1_DATA_SIZE, *gs, mem, 0, 0, 0, 100u);
+        std::fflush(stderr);
+        std::_Exit(0);
+    }
+    g_offlineTest = true; // nothing goes to a GS
     uint8_t *code = mem->getVU1Code();
     uint8_t *data = mem->getVU1Data();
     uint32_t w0;
@@ -222,6 +231,7 @@ int main(int argc, char **argv)
     std::printf("images %zu (unique code images), entries %llu, runs %llu, pairs %llu\n", seenImages,
                 static_cast<unsigned long long>(entriesTotal), static_cast<unsigned long long>(runs),
                 static_cast<unsigned long long>(pairs));
+    std::printf("translated-code pairs %llu\n", static_cast<unsigned long long>(g_aotPairs));
     std::printf("s2any pairs %llu, VU1 time %.1f ms, %.1f ns/pair\n", static_cast<unsigned long long>(g_s2AnyPairs),
                 ns / 1e6, pairs ? ns / pairs : 0.0);
     if (!timeMode)

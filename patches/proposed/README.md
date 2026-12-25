@@ -28,7 +28,15 @@ Applies after all-runtime-changes.diff (with or without 0008/0009). Three parts,
   Stage 2 now records each write's landing cycle (same latency and conditions as the interpreter's queue) and
   flushPipelines waits for it. This is the same stage-2 code our translated programs use, so it may explain
   some of the known 1-2 cycle cases. **Stage 3 (vu1_s3.py's generated code) is not covered yet:** it needs the
-  same landing note for the writes it makes.
+  same landing note for the writes it makes. **Update (chat, later on 2026-12-25):** stage 3 now has it as a
+  translator option, `VU1_S3_HORIZON=1` when running scripts/vu1_aot.py (needs 0010 applied; default off, and
+  with it off the generated files are byte-identical to before, so nothing rebuilds). Tests with all 119
+  translated programs built in (clang, no LTO): offline test, 300 random states per entry, 99,300 runs, 0
+  mismatches; sliced harness, 299,066 runs (7.3 million translated pairs), 0 mismatches with the horizon fix on
+  and off. So on Budokai's real programs stage 3 doesn't hit the early end (they end on flag-setting writes).
+  With VU1_S3_HORIZON=1 on six main programs (practice_top, set_a4bd7311, set_cd4861d0, set_f727afbf,
+  set_caf66abb, set_ddd3aa2d): 24,000 offline runs and 299,066 sliced runs, 0 mismatches. Turn it on only if
+  the known cycle cases turn out to be program ends with a flagless write in flight.
 - **Generic stage 2 (opt-in, PS2X_VU1_S2ANY=1).** VU1 code that is not in the translated list (the case that
   once dropped the rocky stage to ~15 vblanks/s) runs through the same stage-2 pair as translated code
   instead of the queue-everything interpreter loop.
@@ -52,10 +60,14 @@ exact-flag work, so in-game gains may differ; the Deck's PS2X_VU1_STATS will sho
 Build the test (in the PS2Recomp tree with our patches, after building ps2_runtime; flags as for
 ps2_vu1_core.cpp): `g++ <those flags> -I<runtime>/src/lib/vu -I<runtime>/src/lib vu1_s2any_test.cpp
 vu1_s2any_test_stubs.cpp libps2_runtime.a libps2_iop.a libraylib.a -lGL -lX11 -lpthread -ldl -lm -lrt`, then
-`PS2X_VU1_S2ANY=1 PS2X_VU1_DIFF=arch ./a.out <path to SLUS_209.98> 8` (check) or `... 4 time` (speed). It reads
+`PS2X_VU1_S2ANY=1 PS2X_VU1_DIFF=arch ./a.out <path to SLUS_209.98> 8` (check) or `... 4 time` (speed), or
+`PS2X_VU1_OFFLINE_TEST=300 PS2X_VU1_DIFF=arch ./a.out <path to SLUS_209.98> 1 offline` (the runtime's own offline
+test over the translated programs, when they are built in). It reads
 the player's executable at run time; nothing from the game is in the test.
 
 ## Checked and not needed
+- dbziw 0020 (re-anchor every late VBlank): ours already re-anchors a VBlank that is more than a period late
+  and catches up smaller delays within one period, which keeps the long-run rate at 60. No change.
 - VU1 EFU opcode numbers (ERSQRT/ESIN/EATAN/EEXP): already right in our base.
 - CVT.W.S truncation: we already fixed it ourselves (2026-12-16, in all-runtime-changes.diff).
 - VU1 RSQRT with a zero radicand and the EATAN constant: the game's VU1 microcode in the executable has
