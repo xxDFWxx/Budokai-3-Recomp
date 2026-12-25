@@ -109,6 +109,7 @@ GPL-3.0. See [LICENSE](LICENSE). PS2Recomp and PCSX2 are both GPL-3.0 licensed, 
 - **[PCSX2](https://github.com/PCSX2/pcsx2)** team: the GS renderer used for graphics.
 - The PCSX2 community's widescreen patch for SLUS-20998, on which our widescreen values are based.
 - Other PS2Recomp projects, especially Gitaroo Man Native, for showing what native PS2 ports can do.
+- novapowers' [DBZ Budokai 3 HD Collection recomp](https://github.com/novapowers0/DBZ-Budokai-3-HD-Collection) (Xbox 360 version), whose features inspired parts of our roadmap. We write our own code; none of theirs is used.
 
 ### Built with AI
 
