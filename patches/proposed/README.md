@@ -6,6 +6,10 @@ the runtime patch series vendored by TheSlackbringer/dbziw-recomp (GPL-3.0). Eac
 into the game or run in it yet: the Deck tests them first, and they join `all-runtime-changes.diff` only if the
 checks pass.
 
+**Re-checked on the alpha-2 runtime** (after main was merged into the launcher branch, fcc4979): all three apply
+together and build into a full ps2_runtime (so 0008 and 0009 now compile for real, not just a syntax check);
+0010's lockstep results are the same there: 1,152,039 runs 0 mismatches, self-test 131 flagged, horizon off 3.
+
 ## 0008-lq-sq-force-16-byte-alignment.diff
 - Port of upstream PS2Recomp a4dabd4 (#400). The EE ignores the low 4 bits of the address on LQ and SQ
   (128-bit loads and stores). Our runtime read and wrote the exact unaligned bytes on the fast path, and the
