@@ -11,7 +11,7 @@ player's disc files are never changed; turning mods off just means not using the
 - A replacement that fits its entry's original slot (rounded up to 2048 bytes) is served in place.
 - A bigger one is appended past the end of the archive, and the table of contents points there.
 - The name table's size fields are patched too. Later replacements of the same entry win.
-- `test_afs_overlay.cpp`: 26 checks (parse both name-table layouts, in place, appended, slot fully covered, original
+- `test_afs_overlay.cpp`: 27 checks (parse both name-table layouts, in place, appended, slot fully covered, original
   untouched, later wins, disc-sector mode, bad input). Clean under ASan/UBSan.
 
 ## For the Deck: integrating it (after Beta 2)
