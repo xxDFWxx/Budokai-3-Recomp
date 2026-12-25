@@ -2,8 +2,8 @@
 
 Found on 2026-12-25 by comparing our runtime with upstream PS2Recomp (commits after our base a25c97a) and with
 the runtime patch series vendored by TheSlackbringer/dbziw-recomp (GPL-3.0). Each patch applies on top of
-`../all-runtime-changes.diff`, on PS2Recomp a25c97a. Both compile (syntax check only). Neither has been built
-into the game or run yet: the Deck tests them first, and they join `all-runtime-changes.diff` only if the
+`../all-runtime-changes.diff`, on PS2Recomp a25c97a. 0008 and 0009 compile (syntax check only); 0010 was built and tested here (see below). None has been built
+into the game or run in it yet: the Deck tests them first, and they join `all-runtime-changes.diff` only if the
 checks pass.
 
 ## 0008-lq-sq-force-16-byte-alignment.diff
@@ -19,6 +19,41 @@ checks pass.
 - VIF1 UNPACK V4-5 (16-bit 5:5:5:1 colours) stored the raw 0-31 fields instead of expanding them
   (R, G, B << 3; A << 7), so such colours came out 8x too dark. The same fix is in dbziw-recomp's patch
   0007 (from Voicedrew11/holyland) and matches PCSX2. Only matters if Budokai's data uses V4-5.
+
+## 0010-vu1-write-horizon-generic-stage2-hazard-slots.diff
+Applies after all-runtime-changes.diff (with or without 0008/0009). Three parts, each with its own switch:
+- **Write horizon (fix, on by default; PS2X_VU1_S2HORIZON=0 turns it off).** At the end of a program the
+  interpreter keeps the clock running until every queued VF/VI/ACC write has landed. Stage 2 writes them at
+  issue and did not count them, so a program whose last in-flight write sets no flags ended 1-2 cycles early.
+  Stage 2 now records each write's landing cycle (same latency and conditions as the interpreter's queue) and
+  flushPipelines waits for it. This is the same stage-2 code our translated programs use, so it may explain
+  some of the known 1-2 cycle cases. **Stage 3 (vu1_s3.py's generated code) is not covered yet:** it needs the
+  same landing note for the writes it makes.
+- **Generic stage 2 (opt-in, PS2X_VU1_S2ANY=1).** VU1 code that is not in the translated list (the case that
+  once dropped the rocky stage to ~15 vblanks/s) runs through the same stage-2 pair as translated code
+  instead of the queue-everything interpreter loop.
+- **Hazard slots (opt-in, add "slots" to PS2X_VU1_FAST, e.g. PS2X_VU1_FAST=pipe,deps,float,commit,slots).** Each
+  decoded pair's hazard check is a precomputed list of the ready-table entries it reads, kept in a side table
+  (no change to ps2_vu1.h, so no game rebuild). The reference path keeps the original loops.
+- Ideas from dbziw-recomp's interpreter patch (results written at issue, hazard slots carried per decoded
+  pair); written fresh for our code, nothing copied.
+
+Tested in the chat workspace with tests/vu1_s2any_test.cpp (Budokai's own VU1 microcode from the executable,
+72 code images, 1,909 entry points, random states as in the runtime's offline test, a quarter of runs cut
+short and resumed in slices). Every run is checked by the runtime's own PS2X_VU1_DIFF=arch against the exact
+interpreter:
+- before the horizon fix: 131,587 runs, 3 mismatches (all: cycles 1 short at program end, same end pc);
+- with all three parts: 131,587 runs 0 mismatches; 1,152,039 runs 0; 6,821,970 runs 0;
+- PS2X_VU1_DIFF_SELFTEST=1: 131 mismatches flagged in 131,587 runs (the check sees the new path).
+Speed on the same random states (ns per pair, lower is better, 3 runs each): interpreter 82; with slots 77;
+generic stage 2 70; generic stage 2 with slots 65. Random states are full of edge values, which inflates the
+exact-flag work, so in-game gains may differ; the Deck's PS2X_VU1_STATS will show.
+
+Build the test (in the PS2Recomp tree with our patches, after building ps2_runtime; flags as for
+ps2_vu1_core.cpp): `g++ <those flags> -I<runtime>/src/lib/vu -I<runtime>/src/lib vu1_s2any_test.cpp
+vu1_s2any_test_stubs.cpp libps2_runtime.a libps2_iop.a libraylib.a -lGL -lX11 -lpthread -ldl -lm -lrt`, then
+`PS2X_VU1_S2ANY=1 PS2X_VU1_DIFF=arch ./a.out <path to SLUS_209.98> 8` (check) or `... 4 time` (speed). It reads
+the player's executable at run time; nothing from the game is in the test.
 
 ## Checked and not needed
 - VU1 EFU opcode numbers (ERSQRT/ESIN/EATAN/EEXP): already right in our base.

@@ -1,0 +1,310 @@
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+index 28bc221..a42e7db 100644
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -60,6 +60,8 @@ VU1Interpreter::VU1Interpreter(Unit unit)
+ 
+ void VU1Interpreter::resetScheduler()
+ {
++    if (m_unit == Unit::VU1 && !vu1fast::g_inReference)
++        vu1fast::g_s2Horizon = 0; // the queues it stands for are dropped below
+     m_flagPipeline = {};
+     m_fdiv = {};
+     m_efu = {};
+@@ -1437,8 +1439,11 @@ void VU1Interpreter::flushPipelines()
+             std::fprintf(stderr, "[vu1] bulk XGKICK tail steps: %llu\n", static_cast<unsigned long long>(g_xgBulkTails));
+         return true;
+     };
++    // Write horizon of stage-2 runs (vu1_aot_shared.h): treated like one more queued commit at that cycle.
++    const uint64_t horizon = (!vu1fast::g_inReference && vu1fast::g_s2Horizon > m_cycle) ? vu1fast::g_s2Horizon : UINT64_MAX;
+     if (vu1fast::g_pipeActive)
+     {
++        const auto nextDue = [&] { return (horizon != UINT64_MAX && horizon > m_cycle) ? std::min(vu1fast::g_nextCommit, horizon) : vu1fast::g_nextCommit; };
+         // XGKICK tail (2026-12-17, plan step "per-run overhead"): at the end of most runs only an XGKICK transfer is
+         // still going. Cycle by cycle that is advanceOneCycle = ++cycle, commitReadyPipelines (returns at once: nothing
+         // queued, g_nextCommit = UINT64_MAX) and progressXgkick (one credit per cycle, one quadword per 2 credits).
+@@ -1447,7 +1452,7 @@ void VU1Interpreter::flushPipelines()
+         // finishXgkick does not queue anything). PS2X_VU1_XGTAIL=0: old loop.
+         static const bool xgTail = [] { const char *v = std::getenv("PS2X_VU1_XGTAIL"); return !(v && v[0] == '0'); }();
+         if (xgTail && m_activeVuData && m_activeVuDataSize != 0u)
+-            while (m_xgkick.active && vu1fast::g_nextCommit == UINT64_MAX)
++            while (m_xgkick.active && nextDue() == UINT64_MAX)
+             {
+                 if (bulkTail(UINT64_MAX))
+                     continue;
+@@ -1460,20 +1465,21 @@ void VU1Interpreter::flushPipelines()
+                 m_state.cycles = m_cycle;
+                 progressXgkick();
+             }
+-        while (m_xgkick.active || vu1fast::g_nextCommit != UINT64_MAX)
++        while (m_xgkick.active || nextDue() != UINT64_MAX)
+         {
+-            if (!m_xgkick.active && vu1fast::g_nextCommit > m_cycle + 1u)
++            const uint64_t due = nextDue();
++            if (!m_xgkick.active && due > m_cycle + 1u)
+             {
+-                m_cycle = vu1fast::g_nextCommit - 1u;
++                m_cycle = due - 1u;
+                 m_state.cycles = m_cycle;
+             }
+-            if (vu1fast::g_nextCommit != UINT64_MAX && bulkTail(vu1fast::g_nextCommit - 1u))
++            if (due != UINT64_MAX && bulkTail(due - 1u))
+                 continue;
+             advanceOneCycle();
+         }
+         return;
+     }
+-    while (pipelinesPending())
++    while (pipelinesPending() || (horizon != UINT64_MAX && horizon > m_cycle))
+         advanceOneCycle();
+ }
+ 
+@@ -1483,6 +1489,49 @@ uint64_t VU1Interpreter::calculatePairReadyCycle(const DecodedInstructionPair &d
+     const InstructionUsage *usages[2] = {
+         &decoded.upperUsage,
+         &decoded.lowerUsage};
++    if (vu1fast::g_depsActive && vu1fast::kFastSlots && m_decodedCodeCacheValid &&
++        &decoded >= m_decodedCodeCache.data() && &decoded < m_decodedCodeCache.data() + kMaxDecodedPairs)
++    {
++        vu1fast::ReadySlots &rs = vu1fast::g_readySlots[&decoded - m_decodedCodeCache.data()];
++        if (rs.stamp != vu1fast::g_decodeStamp)
++        {
++            // Build the list: exactly the entries the loops below read.
++            rs.stamp = vu1fast::g_decodeStamp;
++            uint32_t n = 0;
++            bool over = false;
++            const auto add = [&](const uint64_t *p) {
++                if (n == sizeof(rs.offset) / sizeof(rs.offset[0]))
++                {
++                    over = true;
++                    return;
++                }
++                rs.offset[n++] = static_cast<int32_t>(reinterpret_cast<const char *>(p) - reinterpret_cast<const char *>(this));
++            };
++            for (const InstructionUsage *usage : usages)
++            {
++                for (uint32_t index = 0; index < usage->vfReadCount; ++index)
++                {
++                    const VfAccess &access = usage->vfRead[index];
++                    for (uint32_t c = 0; c < 4u; ++c)
++                        if (access.lanes & (8u >> c))
++                            add(&m_vfReady[access.reg][c]);
++                }
++                for (uint32_t vi = usage->viRead & 0xFFFEu; vi != 0u; vi &= vi - 1u)
++                    add(&m_viReady[vu1fast::ctz32(vi)]);
++                for (uint32_t c = 0; c < 4u; ++c)
++                    if (usage->accRead & (8u >> c))
++                        add(&m_accReady[c]);
++            }
++            rs.count = over ? 0xFFu : static_cast<uint8_t>(n);
++        }
++        if (rs.count != 0xFFu)
++        {
++            const char *base = reinterpret_cast<const char *>(this);
++            for (uint32_t k = 0; k < rs.count; ++k)
++                ready = std::max(ready, *reinterpret_cast<const uint64_t *>(base + rs.offset[k]));
++            goto scalarHazards;
++        }
++    }
+     if (vu1fast::g_depsActive)
+     {
+         // Same checks, but only over the lanes/registers actually used.
+@@ -1532,6 +1581,7 @@ uint64_t VU1Interpreter::calculatePairReadyCycle(const DecodedInstructionPair &d
+         }
+     }
+ 
++scalarHazards:
+     if (decoded.lowerUsage.pipeline == PipelineFdiv && m_fdiv.valid)
+         ready = std::max(ready, m_fdiv.readyCycle);
+     if (decoded.lowerUsage.pipeline == PipelineEfu)
+@@ -2220,6 +2270,7 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
+     m_cachedCodeSize = codeSize;
+     m_cachedCodeGeneration = generation;
+     m_decodedCodeCacheValid = true;
++    ++vu1fast::g_decodeStamp; // hazard-slot lists built from the old entries are stale
+ }
+ 
+ VU1Interpreter::DecodedInstructionPair VU1Interpreter::getDecodedInstructionPairForPc(
+@@ -3369,6 +3420,14 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+                 aot = aot2 = nullptr;
+         }
+     }
++    // Generic stage 2 (PS2X_VU1_S2ANY=1, vu1_aot_shared.h): needs the decode cache current for this code.
++    bool s2Any = false;
++    if (vu1fast::kS2Any && liveVu1 && !kDumpDir && memory && vuCode == memory->getVU1Code())
++    {
++        (void)getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc & ~7u);
++        s2Any = m_decodedCodeCacheValid && m_cachedVuCode == vuCode && m_cachedMemory == memory &&
++                m_cachedCodeSize == codeSize && m_cachedCodeGeneration == memory->getVU1CodeGeneration();
++    }
+     const AotArgs aotArgs{codeSize, vuData, dataSize, gs, memory, 0};
+     int censusProg = -1;
+     const uint64_t censusPairs0 = g_runPairs;
+@@ -3478,6 +3537,23 @@ runLoop:
+                 continue; // left the translated code (or the loop condition no longer holds)
+             // 3: stage-3 code does not start at this pc: interpret this pair
+         }
++        else if (s2Any)
++        {
++            AotArgs args = aotArgs;
++            args.budgetEnd = budgetEnd;
++            const int r = vu1aot::Vu1AotAccess::s2AnyRun(*this, args, aot ? aot->addr : 0u, aot ? aot->addr + aot->size : 0u,
++                                                          aot2 ? aot2->addr : 0u, aot2 ? aot2->addr + aot2->size : 0u);
++            if (r == 2)
++            {
++                programEnded = true;
++                break;
++            }
++            if (r == 1)
++                break;
++            if (r != 3)
++                continue; // reached translated code, or the loop condition no longer holds
++            // 3: interpret this pair
++        }
+         commitReadyPipelines();
+         if (m_state.pc + 8u > codeSize)
+             break;
+diff --git a/ps2xRuntime/src/lib/vu/vu1_aot_shared.h b/ps2xRuntime/src/lib/vu/vu1_aot_shared.h
+index ed958e4..58635f5 100644
+--- a/ps2xRuntime/src/lib/vu/vu1_aot_shared.h
++++ b/ps2xRuntime/src/lib/vu/vu1_aot_shared.h
+@@ -106,7 +106,7 @@ namespace vu1fast
+             return false;
+         const char *v = std::getenv("PS2X_VU1_FAST");
+         if (!v || !*v)
+-            v = "pipe,deps,float,commit"; // default: the fast paths the differential check has cleared
++            v = "pipe,deps,float,commit"; // default: the fast paths the differential check has cleared ("slots": opt-in)
+         std::string list = std::string(",") + v + ",";
+         return list.find(std::string(",") + feature + ",") != std::string::npos ||
+                list.find(",all,") != std::string::npos;
+@@ -208,6 +208,36 @@ namespace vu1fast
+         return 3;
+     }();
+     inline const bool kAotStage2 = kAotStage >= 2;
++    // PS2X_VU1_S2ANY=1 (2026-12-25, default off until the Deck's checks clear it): untranslated VU1 code runs
++    // through generic stage 2 (Vu1AotAccess::s2AnyRun) instead of the interpreter loop.
++    inline const bool kS2Any = kAot && kAotStage2 && envFlag("PS2X_VU1_S2ANY");
++    inline uint64_t g_s2AnyPairs = 0; // pairs run by generic stage 2
++    // Fast path "slots" (2026-12-25, needs "deps"): each decoded pair's hazard check is a short precomputed list of the
++    // ready-table entries it reads (VF lanes, VI registers, ACC lanes), as byte offsets from the interpreter, built on
++    // first use after each decode-cache rebuild. Same entries, same max, so the same ready cycle; the reference keeps
++    // the original loops. Idea from dbziw-recomp's interpreter work (hazard slots carried by the decoded pair); written
++    // fresh for our decode cache, which keeps its layout (no header change).
++    inline const bool kFastSlots = fastListed("slots");
++    struct ReadySlots
++    {
++        uint64_t stamp = 0;
++        uint8_t count = 0;   // 0xFF: too many to list, use the loops
++        int32_t offset[30]{};
++    };
++    inline ReadySlots g_readySlots[0x4000u / 8u];
++    inline uint64_t g_decodeStamp = 1; // bumped by every decode-cache rebuild
++    // Write horizon (2026-12-25): the interpreter queues VF/VI/ACC results and, at the end of a program, keeps the clock
++    // running until the last queued one lands. Stage 2 writes them at issue, so it records here the cycle each write
++    // would have landed (same latency and same conditions as the interpreter's queue), and flushPipelines waits for
++    // it. Without it a program whose last in-flight write sets no flags ended 1-2 cycles early. Reset with the
++    // queues (resetScheduler). PS2X_VU1_S2HORIZON=0: off (old behaviour).
++    inline const bool kS2Horizon = !(std::getenv("PS2X_VU1_S2HORIZON") && std::strcmp(std::getenv("PS2X_VU1_S2HORIZON"), "0") == 0);
++    inline uint64_t g_s2Horizon = 0;
++    inline void s2NoteLanding(uint64_t cycle)
++    {
++        if (kS2Horizon && cycle > g_s2Horizon)
++            g_s2Horizon = cycle;
++    }
+     inline uint64_t g_aotPairs = 0; // pairs executed by translated code (stats)
+     // Runs whose code matched a translated program (whether or not translation is on): time and pairs.
+     inline bool g_runMatched = false;
+@@ -336,6 +366,10 @@ namespace vu1fast
+                      g_statPairs ? 100.0 * static_cast<double>(g_statProgPairs) / g_statPairs : 0.0,
+                      g_statProgPairs ? static_cast<double>(g_statProgNs) / g_statProgPairs : 0.0,
+                      g_statProgPairs ? static_cast<double>(g_statProgGifNs) / g_statProgPairs : 0.0);
++        if (kS2Any)
++            std::fprintf(stderr, "[vu1] s2any (untranslated code through generic stage 2)=%.1f%% of pairs\n",
++                         g_statPairs ? 100.0 * static_cast<double>(g_s2AnyPairs) / g_statPairs : 0.0);
++        g_s2AnyPairs = 0;
+         const uint64_t windowPairs = g_statPairs;
+         g_statRuns = g_statPairs = g_statCycles = g_statNs = 0;
+         if (!g_statByName.empty())
+@@ -1328,7 +1362,17 @@ struct Vu1AotAccess
+         }
+         vu.m_flagPipeline = {};
+         g_slotMask[QFlag] = 0u;
+-        // Register writes: only the latest write of each lane ever lands; apply it now.
++        // Register writes: only the latest write of each lane ever lands; apply it now. Every queued entry, superseded
++        // or not, still holds the end of the program until its cycle (write horizon).
++        for (const PendingVfWrite &w : vu.m_vfWritePipeline)
++            if (w.valid)
++                s2NoteLanding(w.readyCycle);
++        for (const PendingViWrite &w : vu.m_viWritePipeline)
++            if (w.valid)
++                s2NoteLanding(w.readyCycle);
++        for (const PendingAccWrite &w : vu.m_accWritePipeline)
++            if (w.valid)
++                s2NoteLanding(w.readyCycle);
+         for (const PendingVfWrite &w : vu.m_vfWritePipeline)
+             if (w.valid)
+                 for (uint32_t c = 0; c < 4u; ++c)
+@@ -1501,6 +1545,16 @@ struct Vu1AotAccess
+         vu.markPairWrites(decoded);
+         if (writtenVi != 0u && decoded.lowerUsage.delaysNextBranchRead)
+             vu.recordViWriteForBranch(writtenVi, oldVi);
++        // Write horizon: the cycles the interpreter's queue entries for this pair would land (its queueVfWrite /
++        // queueAccWrite / queueViWrite calls: same conditions, same latencies, same cycle).
++        if (hasUpperWrite && upperWrite.lanes != 0u)
++            s2NoteLanding(vu.m_cycle + (decoded.upperUsage.vfLatency != 0u ? decoded.upperUsage.vfLatency : decoded.upperUsage.latency));
++        if (hasDistinctLowerWrite && lowerWrite.lanes != 0u)
++            s2NoteLanding(vu.m_cycle + (decoded.lowerUsage.vfLatency != 0u ? decoded.lowerUsage.vfLatency : decoded.lowerUsage.latency));
++        if (decoded.upperUsage.accWrite != 0u)
++            s2NoteLanding(vu.m_cycle + VU1Interpreter::kAccForwardLatency);
++        if (writtenVi != 0u)
++            s2NoteLanding(vu.m_cycle + (decoded.lowerUsage.viLatency != 0u ? decoded.lowerUsage.viLatency : decoded.lowerUsage.latency));
+ 
+         vu.m_state.vf[0][0] = 0.0f;
+         vu.m_state.vf[0][1] = 0.0f;
+@@ -1754,6 +1808,46 @@ struct Vu1AotAccess
+         else
+             return aotPair(vu, a, decoded, upper);
+     };
++    // Generic stage 2 (2026-12-25, PS2X_VU1_S2ANY=1, default off): VU1 code that is not in the translated list
++    // runs through the same stage-2 pair (aot2Pair) as translated code instead of the queue-everything interpreter
++    // loop. The decode comes from the decode cache (run() checks it is current), and every upper instruction goes
++    // through execUpper, as translated code does for each upper op it does not specialise. Idea from dbziw-recomp's
++    // interpreter work (results written at issue, which our stage 2 already does); no code taken from it.
++    // Returns 0: left for code the caller handles (translated range, or the loop condition no longer holds);
++    // 1/2 as aotPair; 3: this pc cannot run here (unaligned or past the cache): interpret one pair.
++    static int s2AnyRun(VU1Interpreter &vu, const AotArgs &a, uint32_t skipLo0, uint32_t skipHi0, uint32_t skipLo1, uint32_t skipHi1)
++    {
++        s2Enter(vu);
++        int r = 0;
++        for (;;)
++        {
++            if (!(vu.m_cycle < a.budgetEnd && !vu.m_stopRequested))
++                break;
++            const uint32_t pc = vu.m_state.pc;
++            if ((pc & 7u) != 0u || pc / 8u >= kMaxDecodedPairs)
++            {
++                r = 3; // checked first: the caller sends unaligned pcs here even inside a translated range
++                break;
++            }
++            if ((pc >= skipLo0 && pc < skipHi0) || (pc >= skipLo1 && pc < skipHi1))
++                break;
++            s2Commit(vu);
++            if (pc + 8u > a.codeSize)
++            {
++                r = 1;
++                break;
++            }
++            ++vu1fast::g_runPairs;
++            ++g_s2AnyPairs;
++            const DecodedInstructionPair &decoded = vu.m_decodedCodeCache[pc / 8u];
++            const uint32_t word = decoded.upper;
++            r = aot2Pair(vu, a, decoded, [word](VU1Interpreter &v) { v.execUpper(word); });
++            if (r != 0)
++                break;
++        }
++        s2Exit(vu);
++        return r;
++    }
+     struct AotProgram
+     {
+         uint32_t addr;
