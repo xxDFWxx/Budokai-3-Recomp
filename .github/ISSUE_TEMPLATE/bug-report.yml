@@ -1,0 +1,105 @@
+name: Bug report
+description: Something went wrong while installing or playing.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Please check [KNOWN-ISSUES.md](https://github.com/xxDFWxx/Budokai-3-Recomp/blob/main/KNOWN-ISSUES.md) first; your problem may already be listed.
+
+        **Never attach or link game files** (disc images, ISOs, ELF files, memory card saves) here. Issues that do will be deleted.
+
+  - type: dropdown
+    id: version
+    attributes:
+      label: Version
+      description: The VERSION file in your folder says which one you have.
+      options:
+        - alpha-1
+        - alpha-2
+        - Other (say which below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options:
+        - Steam Deck LCD
+        - Steam Deck OLED
+        - Other Linux PC (say which CPU and graphics card below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where were you playing?
+      options:
+        - Game Mode
+        - Desktop Mode
+        - Not playing yet (problem during install)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: When did it happen?
+      options:
+        - During install or setup
+        - Starting the game or the opening movies
+        - In a fight
+        - In Dragon Universe (overworld)
+        - In menus
+        - Saving or loading
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: settings
+    attributes:
+      label: Picture settings
+      description: Widescreen and resolution from settings.txt, and any Steam launch options.
+      placeholder: "16:10, 2x, no launch options"
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw or heard, and what you expected instead. For Dragon Universe, say which character's story and roughly where.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repeat
+    attributes:
+      label: Can you make it happen again?
+      description: Steps to repeat it, or "only once".
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: |
+        Start the game once with the Steam launch option `B3_DEBUG=1 %command%` (or `B3_DEBUG=1 ./run.sh` in the game folder), repeat the problem, then drag `game/budokai3-log.txt` into this box. For install problems, attach the install log instead.
+        The log may contain your Linux user name in file paths. Edit it out first if you prefer.
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or video
+      description: Optional. Steam screenshots (Steam + R1) are fine.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I checked KNOWN-ISSUES.md.
+          required: true
+        - label: I'm using my own copy of the game, and I haven't attached or linked any game files.
+          required: true

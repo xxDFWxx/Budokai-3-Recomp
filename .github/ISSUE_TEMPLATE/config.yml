@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Known issues
+    url: https://github.com/xxDFWxx/Budokai-3-Recomp/blob/main/KNOWN-ISSUES.md
+    about: Check here first. Your problem may already be listed.
+  - name: Install guide
+    url: https://github.com/xxDFWxx/Budokai-3-Recomp/blob/main/docs/INSTALL-STEAMDECK.md
+    about: Step-by-step setup on the Steam Deck.
