@@ -93,7 +93,8 @@ Your game, saves and settings live inside `~/budokai3-recomp`, so an update goes
    ./install.sh
    ```
 
-   The installer backs up your saves again (to `backups/`), keeps your picture settings, and skips the build steps that are already done.
+   The installer backs up your saves again (to `backups/`) and keeps your picture settings. This rebuilds the whole game: about an
+   hour on a Steam Deck, like the first install. Keep it plugged in.
 
 ## Reporting a bug
 

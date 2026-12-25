@@ -1,0 +1,13 @@
+diff --git a/pcsx2/GS/GSState.cpp b/pcsx2/GS/GSState.cpp
+index 317e247f0..c2dee8bdf 100644
+--- a/pcsx2/GS/GSState.cpp
++++ b/pcsx2/GS/GSState.cpp
+@@ -3400,7 +3400,7 @@ void GSState::Transfer(const u8* mem, u32 size)
+ 							size--;
+ 						} while (path.StepReg() && size > 0 && path.reg != 0);
+ 					}
+-
++					if (path.nloop == 0 || size == 0) break; // Budokai 3 recomp: a piece that started inside a loop finished the tag or ran out: no read past it
+ 					// all data available? usually is
+ 
+ 					total = path.nloop * path.nreg;

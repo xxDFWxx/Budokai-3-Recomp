@@ -242,7 +242,7 @@ index 67c8184..79f3d56 100644
      enum class Unit : uint8_t
      {
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..e2a39c3 100644
+index bb22474..ccbb4b2 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -1,14 +1,261 @@
@@ -732,7 +732,7 @@ index bb22474..e2a39c3 100644
  }
  
  void EeScheduler::setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress)
-@@ -1357,9 +1704,254 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
+@@ -1357,9 +1704,275 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
          std::move(completion)});
  }
  
@@ -941,6 +941,11 @@ index bb22474..e2a39c3 100644
 +{
 +    std::atomic<uint64_t> g_ipuDecodes{0u};
 +    const bool g_movieBars = [] { const char *v = std::getenv("PS2X_MOVIE_BARS"); return !(v && v[0] == '0'); }();
++    // Boot logos (round 39, approved for alpha-2): from start-up everything stays 4:3 until the opening movie ends, so the logos keep
++    // one shape (before: the FUNimation still showed 4:3 for the 1.5-s hold after the Atari movie, then flicked to wide). The boot
++    // period ends when a movie that is not the first one (the Atari logo) ends after at least 5 s, or 180 s after start-up (the full
++    // opening runs ~96 s). PS2X_BOOT_BARS=0 = off (as alpha-1).
++    const bool g_bootBars = [] { const char *v = std::getenv("PS2X_BOOT_BARS"); return !(v && v[0] == '0'); }();
 +}
 +void ps2NoteIpuDecode() { g_ipuDecodes.fetch_add(1u, std::memory_order_relaxed); }
 +
@@ -960,12 +965,22 @@ index bb22474..e2a39c3 100644
 +        s_lastDecode = now;
 +    }
 +    const bool movie = count != 0u && now - s_lastDecode < std::chrono::milliseconds(1500);
++    static const std::chrono::steady_clock::time_point s_start = now;
++    static bool s_boot = g_bootBars && g_movieBars;
++    static unsigned s_moviesEnded = 0u;
 +    if (movie != s_movie)
 +    {
 +        s_movie = movie;
 +        static std::chrono::steady_clock::time_point s_changed = now;
 +        const double secs = std::chrono::duration<double>(now - s_changed).count();
 +        s_changed = now;
++        if (!movie && s_boot && ++s_moviesEnded >= 2u && secs >= 5.0)
++        {
++            s_boot = false;
++            if (aspect > 1.34f)
++                std::fprintf(stderr, "[widescreen] boot logos over (opening ended, %.0f s after start-up): back to %.3f\n",
++                             std::chrono::duration<double>(now - s_start).count(), aspect);
++        }
 +        if (g_movieBars && aspect > 1.34f && s_logged < 40u)
 +        {
 +            ++s_logged;
@@ -975,7 +990,13 @@ index bb22474..e2a39c3 100644
 +                std::fprintf(stderr, "[widescreen] movie over after %.1f s: back to %.3f\n", secs, aspect);
 +        }
 +    }
-+    return (movie && g_movieBars) ? 4.0f / 3.0f : aspect;
++    if (s_boot && now - s_start >= std::chrono::seconds(180))
++    {
++        s_boot = false;
++        if (aspect > 1.34f)
++            std::fprintf(stderr, "[widescreen] boot logos over (180 s safety limit): back to %.3f\n", aspect);
++    }
++    return ((movie || s_boot) && g_movieBars) ? 4.0f / 3.0f : aspect;
 +}
 +void ps2SetWindowAspect(float aspect) { g_windowAspect.store(aspect, std::memory_order_relaxed); }
 +
@@ -987,7 +1008,7 @@ index bb22474..e2a39c3 100644
      std::vector<int> completed;
      for (const auto &[id, candidate] : m_threads)
      {
-@@ -1763,6 +2355,9 @@ void EeScheduler::applyPendingPreemption()
+@@ -1763,6 +2376,9 @@ void EeScheduler::applyPendingPreemption()
          m_timeSliceExpired = false;
          return;
      }
@@ -997,7 +1018,7 @@ index bb22474..e2a39c3 100644
      GuestThread *self = currentThread();
      assert(self != nullptr);
      enqueueReady(*self, !m_timeSliceExpired);
-@@ -1784,14 +2379,33 @@ void EeScheduler::processPendingEvents()
+@@ -1784,14 +2400,33 @@ void EeScheduler::processPendingEvents()
              dispatchIrq(false, 9u + timer);
          }
      }
@@ -1035,7 +1056,7 @@ index bb22474..e2a39c3 100644
      }
  
      {
-@@ -1806,6 +2420,11 @@ void EeScheduler::processPendingEvents()
+@@ -1806,6 +2441,11 @@ void EeScheduler::processPendingEvents()
  
  void EeScheduler::processDueDeadlines()
  {
@@ -1047,7 +1068,7 @@ index bb22474..e2a39c3 100644
      for (;;)
      {
          std::vector<ScheduledEvent> due;
-@@ -1904,7 +2523,43 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1904,7 +2544,43 @@ void EeScheduler::processEvent(const EeEvent &event)
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -1091,7 +1112,7 @@ index bb22474..e2a39c3 100644
          m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
          if ((m_vsyncTick & 1u) != 0u)
          {
-@@ -1914,6 +2569,7 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1914,6 +2590,7 @@ void EeScheduler::processEvent(const EeEvent &event)
          {
              m_runtime.memory().gs().csr.fetch_and(~0x2000ull, std::memory_order_acq_rel);
          }
@@ -1099,7 +1120,7 @@ index bb22474..e2a39c3 100644
          writeGuestU32(m_vsyncFlagAddress, 1u);
          if (m_vsyncTickAddress != 0u)
          {
-@@ -2033,6 +2689,59 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
+@@ -2033,6 +2710,59 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
  
  void EeScheduler::waitForEvent()
  {
@@ -4097,7 +4118,7 @@ index 8590f14..d3a9013 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..8caa8a2 100644
+index e60e0ba..b7a2877 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -28,8 +28,29 @@
@@ -4300,16 +4321,36 @@ index e60e0ba..8caa8a2 100644
      resetIop();
      m_vu0.reset();
      m_vu1.reset();
-@@ -817,6 +920,8 @@ bool PS2Runtime::initialize(const char *title)
+@@ -817,6 +920,28 @@ bool PS2Runtime::initialize(const char *title)
  #else
          SetConfigFlags(FLAG_WINDOW_RESIZABLE);
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
 +        // Escape is mapped to Circle on the virtual pad; stop raylib treating it as "quit".
 +        SetExitKey(KEY_NULL);
++        // Window fill (round 39, TEST): in Game Mode gamescope keeps our window at its start size (640x448) and scales it up, which
++        // leaves margins on all four sides and throws away 2x/3x upscaling. Size the window to the screen there.
++        // PS2X_WINDOW_FILL=0 = off (as alpha-1); 1 = always (Desktop Mode / testing); unset = only under gamescope.
++        {
++            const char *fillEnv = std::getenv("PS2X_WINDOW_FILL");
++            const char *gsWl = std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
++            const char *gpUi = std::getenv("SteamGamepadUI");
++            const bool gamescope = (gsWl && gsWl[0]) || (gpUi && gpUi[0] == '1');
++            const bool fill = fillEnv ? fillEnv[0] == '1' : gamescope;
++            const int mon = GetCurrentMonitor();
++            const int mw = GetMonitorWidth(mon), mh = GetMonitorHeight(mon);
++            std::fprintf(stderr, "[window] start %dx%d, screen %dx%d, gamescope %s (GAMESCOPE_WAYLAND_DISPLAY %s, SteamGamepadUI %s), fill %s%s\n",
++                         GetScreenWidth(), GetScreenHeight(), mw, mh, gamescope ? "yes" : "no", gsWl ? gsWl : "-", gpUi ? gpUi : "-",
++                         fill ? "on" : "off", fillEnv ? " (PS2X_WINDOW_FILL)" : " (auto)");
++            if (fill && mw > 0 && mh > 0)
++            {
++                SetWindowPosition(0, 0);
++                SetWindowSize(mw, mh);
++            }
++        }
          InitAudioDevice();
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
  #endif
-@@ -1006,6 +1111,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1006,6 +1131,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          if (!scratch)
          {
              maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
@@ -4321,7 +4362,7 @@ index e60e0ba..8caa8a2 100644
          }
  
          if (ph.flags & 0x1u) // PF_X
-@@ -1431,6 +1541,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1431,6 +1561,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -4470,7 +4511,7 @@ index e60e0ba..8caa8a2 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1447,6 +1699,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1447,6 +1719,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -4478,7 +4519,7 @@ index e60e0ba..8caa8a2 100644
          return false;
      }
  
-@@ -1485,7 +1738,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,7 +1758,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -4491,7 +4532,7 @@ index e60e0ba..8caa8a2 100644
  
      if (isStopRequested() || ctx->pc == 0u)
      {
-@@ -1494,6 +1752,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1494,6 +1772,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (ctx->pc == entryPc)
      {
@@ -4514,7 +4555,7 @@ index e60e0ba..8caa8a2 100644
          ctx->pc = fallthroughPc;
      }
  
-@@ -2117,10 +2391,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2117,10 +2411,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
          return;
      }
      m_asyncCallbackStackTop = base & ~(kGuestHeapDefaultAlignment - 1u);
@@ -4558,7 +4599,7 @@ index e60e0ba..8caa8a2 100644
      try
      {
          return m_memory.read8(vaddr);
-@@ -2134,6 +2441,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2134,6 +2461,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -4571,7 +4612,7 @@ index e60e0ba..8caa8a2 100644
      try
      {
          return m_memory.read16(vaddr);
-@@ -2145,10 +2458,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2145,10 +2478,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
      }
  }
  
@@ -4665,7 +4706,7 @@ index e60e0ba..8caa8a2 100644
          return m_memory.read32(vaddr);
      }
      catch (const std::exception &)
-@@ -2160,6 +2556,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2160,6 +2576,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -4678,7 +4719,7 @@ index e60e0ba..8caa8a2 100644
      try
      {
          return m_memory.read64(vaddr);
-@@ -2173,6 +2575,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2173,6 +2595,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -4691,7 +4732,7 @@ index e60e0ba..8caa8a2 100644
      try
      {
          return m_memory.read128(vaddr);
-@@ -2186,6 +2594,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2186,6 +2614,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
  {
@@ -4703,7 +4744,7 @@ index e60e0ba..8caa8a2 100644
      ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
      try
      {
-@@ -2199,6 +2612,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
+@@ -2199,6 +2632,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
  
  void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
  {
@@ -4715,7 +4756,7 @@ index e60e0ba..8caa8a2 100644
      ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
      try
      {
-@@ -2210,9 +2628,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2210,9 +2648,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
      }
  }
  
@@ -4737,7 +4778,7 @@ index e60e0ba..8caa8a2 100644
      try
      {
          m_memory.write32(vaddr, value);
-@@ -2226,7 +2656,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2226,7 +2676,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
  {
@@ -4755,7 +4796,7 @@ index e60e0ba..8caa8a2 100644
      try
      {
          m_memory.write64(vaddr, value);
-@@ -2239,6 +2679,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2239,6 +2699,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
  {
@@ -4767,7 +4808,7 @@ index e60e0ba..8caa8a2 100644
      alignas(16) uint64_t _parts[2];
      _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
      ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
-@@ -2317,7 +2762,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2782,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -4781,7 +4822,7 @@ index e60e0ba..8caa8a2 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2445,8 +2895,47 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2445,8 +2915,47 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -4829,7 +4870,7 @@ index e60e0ba..8caa8a2 100644
      m_stopRequested.store(false, std::memory_order_relaxed);
      ps2_stubs::resetSifState();
      resetIop();
-@@ -2482,6 +2971,7 @@ void PS2Runtime::run()
+@@ -2482,6 +2991,7 @@ void PS2Runtime::run()
              m_gs.setRasterBackend(std::move(backend));
          }
      }
@@ -4837,7 +4878,7 @@ index e60e0ba..8caa8a2 100644
  
      std::thread gameThread([&]()
                             {
-@@ -2539,6 +3029,120 @@ void PS2Runtime::run()
+@@ -2539,6 +3049,120 @@ void PS2Runtime::run()
  
              }
          });
@@ -4958,12 +4999,22 @@ index e60e0ba..8caa8a2 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2549,8 +3153,13 @@ void PS2Runtime::run()
+@@ -2549,8 +3173,23 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());
 -        const float scale = std::min(screenWidth / srcWidth, screenHeight / srcHeight);
 -        const float dstWidth = srcWidth * scale;
++        { // window size log (round 39): the size we are given at start and every change (Game Mode check)
++            static int s_w = -1, s_h = -1, s_n = 0;
++            if ((GetScreenWidth() != s_w || GetScreenHeight() != s_h) && s_n < 100)
++            {
++                ++s_n;
++                s_w = GetScreenWidth();
++                s_h = GetScreenHeight();
++                std::fprintf(stderr, "[window] size %dx%d (render %dx%d), picture frame %ux%u\n", s_w, s_h, GetRenderWidth(), GetRenderHeight(), presentWidth, presentHeight);
++            }
++        }
 +        // Picture shape (round 37, approved by the maintainer 2026-12-22): as the game's camera is set (ee_scheduler: PS2X_WIDESCREEN, default 4:3, as a
 +        // TV shows the PS2 picture). PS2X_ASPECT=frame (testing only) = the frame's own pixel shape, as builds up to n36 showed it.
 +        static const bool s_framePixels = [] { const char *a = std::getenv("PS2X_ASPECT"); return a && std::strcmp(a, "frame") == 0; }();
@@ -4974,7 +5025,7 @@ index e60e0ba..8caa8a2 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2564,6 +3173,7 @@ void PS2Runtime::run()
+@@ -2564,6 +3203,7 @@ void PS2Runtime::run()
              m_debugUiDrawCallback(*this, m_debugUiUserData);
          }
          EndDrawing();
@@ -5618,7 +5669,7 @@ index 0000000..a93a745
 +    };
 +}
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 67d8544..28bc221 100644
+index 67d8544..d7cbeb0 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -1,26 +1,20 @@
@@ -6675,7 +6726,7 @@ index 67d8544..28bc221 100644
      run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
  }
  
-@@ -1619,29 +2334,1175 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
+@@ -1619,29 +2334,1176 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
      m_state.itop = itop;
      m_state.stoppedByD = false;
      m_state.stoppedByT = false;
@@ -6980,7 +7031,8 @@ index 67d8544..28bc221 100644
 +            {"set_2c730f37", 0x0260u, false, 3, 67}, {"set_2c730f37", 0x04B0u, false, 3, 67}, {"set_2c730f37", 0x0040u, true, 3, 67},
 +            {"set_c04fb694", 0x0260u, false, 2, 100}, {"set_c04fb694", 0x04B0u, false, 2, 100}, {"set_c04fb694", 0x0040u, true, 2, 100},
 +            {"set_41c24af8", 0x0260u, false, 2, 100}, {"set_41c24af8", 0x04B0u, false, 2, 100}, {"set_41c24af8", 0x0040u, true, 2, 100},
-+            {"practice_top", 0x0040u, true, 3, 67}, {"set_44370f5a", 0x0040u, true, 3, 67}, {"set_a4bd7311", 0x0040u, true, 3, 67}};
++            {"practice_top", 0x0040u, true, 3, 67}, {"set_44370f5a", 0x0040u, true, 3, 67}, {"set_a4bd7311", 0x0040u, true, 3, 67},
++            {"set_f727afbf", 0x0270u, false, 3, 67}, {"set_f727afbf", 0x04C0u, false, 3, 67}}; // round 39: last, so the others' random draws stay the same
 +        static const char *const only = std::getenv("PS2X_VU1_OFFLINE_ONLY");
 +        uint64_t nativeRuns = 0, nativeMis = 0;
 +        for (const Entry &en : kEntries)
@@ -7854,7 +7906,7 @@ index 67d8544..28bc221 100644
          if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)
          {
              reportReservedInstruction(decoded.upperUsage.reserved, decoded.upperUsage.reserved ? decoded.upper : decoded.lower);
-@@ -1664,6 +3525,16 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1664,6 +3526,16 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
  
          uint8_t writtenVi = 0u;
          int32_t oldVi = 0;
@@ -7871,7 +7923,7 @@ index 67d8544..28bc221 100644
          for (uint32_t reg = 1; reg < 16u; ++reg)
          {
              if ((decoded.lowerUsage.viWrite & (1u << reg)) != 0u)
-@@ -1832,6 +3703,26 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1832,6 +3704,26 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
              break;
      }
  
@@ -7898,7 +7950,7 @@ index 67d8544..28bc221 100644
      if (programEnded)
      {
          flushPipelines();
-@@ -1841,6 +3732,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1841,6 +3733,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          m_pendingHaltT = false;
      }
      m_state.cycles = m_cycle;
@@ -7930,10 +7982,10 @@ index 67d8544..28bc221 100644
 +}
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_native.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_native.cpp
 new file mode 100644
-index 0000000..1038c66
+index 0000000..8a5cc8e
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_native.cpp
-@@ -0,0 +1,2601 @@
+@@ -0,0 +1,3069 @@
 +// Native C++ for Budokai 3's hottest VU1 batch entries (round 28, 2026-12-17), in the spirit of Gitaroo Man
 +// Native's ps2_vu1_native.cpp: instead of modelling the microprogram instruction by instruction (pipelines,
 +// readiness, flag queues, per-pair checks), compute what one batch computes and write every result the program
@@ -7946,6 +7998,7 @@ index 0000000..1038c66
 +// cel pass variants (set_44370f5a 0x0440 / 0x0298). Round 31: the stage program set_a4bd7311 (0x0270 / 0x04C8)
 +// up to its clipper call, where the translated program takes over in the same run (Out.handover).
 +// Round 34: the family set_cd4861d0 / 2c730f37 / c04fb694 / 41c24af8, same hand-over, first batches too.
++// Round 39: set_f727afbf, the stage program with fog (overworld, rocky wasteland), both entries, not its first batch.
 +//
 +// Exactness: same operations on the same bits as the stage-3 translated code: operands normalised (exponent 0 ->
 +// +-0, 255 -> +-FLT_MAX), round toward zero (the caller, VU1Interpreter::run, sets it), no FMA contraction, and
@@ -7957,6 +8010,7 @@ index 0000000..1038c66
 +//   PS2X_VU1_NATIVE=0 (default) off; 1 on; learn = predict each batch, let the translated code run it, compare.
 +//   PS2X_VU1_NATIVE_FAMILY=0  off switch for the cd4861d0 family only.
 +//   PS2X_VU1_NATIVE_FIRST=0   off switch for the first batches (MSCAL 0x0040) of outline, cel and stage only.
++//   PS2X_VU1_NATIVE_FOG=0     off switch for the fog stage program (set_f727afbf) only.
 +//   PS2X_VU1_NATIVE_BREAK=1   negative test: flip one bit of one output colour per batch (the checker must see it).
 +//   PS2X_VU1_NATIVE_TIME=1    time whole runs of the handled entries (native or not): ns per vertex.
 +#pragma clang fp contract(off)
@@ -8351,7 +8405,8 @@ index 0000000..1038c66
 +    // 0-5 as listed below; from 6: the cd4861d0 family, four programs x three entries (A, B, first batch).
 +    constexpr int kFamilyFirstId = 6;
 +    constexpr int kFirstFirstId = kFamilyFirstId + 12; // first batches (MSCAL 0x0040): outline, cel, stage (round 35)
-+    constexpr int kPassCount = kFirstFirstId + 3;
++    constexpr int kFogFirstId = kFirstFirstId + 3;     // set_f727afbf (stage program with fog) A 0270, B 04C0 (round 39)
++    constexpr int kPassCount = kFogFirstId + 2;
 +    const char *const kFamilyName[4] = {"set_cd4861d0", "set_2c730f37", "set_c04fb694", "set_41c24af8"};
 +    struct Settings
 +    {
@@ -8359,7 +8414,7 @@ index 0000000..1038c66
 +        bool corrupt = false, timing = false;
 +        // entries: outline B (practice_top 04E0), cel B (set_44370f5a 0440), outline A (practice_top 02E8),
 +        // cel A (set_44370f5a 0298), stage A (set_a4bd7311 0270), stage B (set_a4bd7311 04C8)
-+        bool pass[kPassCount] = {true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true};
++        bool pass[kPassCount] = {true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true};
 +        bool same = false;
 +        Settings()
 +        {
@@ -8380,7 +8435,12 @@ index 0000000..1038c66
 +                pass[kFirstFirstId] = has("outline") || has("outlineFirst") || has("first");
 +                pass[kFirstFirstId + 1] = has("cel") || has("celFirst") || has("first");
 +                pass[kFirstFirstId + 2] = has("stage") || has("stageFirst") || has("first");
++                pass[kFogFirstId] = has("fog") || has("fogA");
++                pass[kFogFirstId + 1] = has("fog") || has("fogB");
 +            }
++            // PS2X_VU1_NATIVE_FOG=0: set_f727afbf (stage program with fog) runs translated.
++            if (const char *e = std::getenv("PS2X_VU1_NATIVE_FOG"); e && e[0] == '0')
++                pass[kFogFirstId] = pass[kFogFirstId + 1] = false;
 +            // PS2X_VU1_NATIVE_FAMILY=0: the cd4861d0 family runs translated, the other passes stay native.
 +            if (const char *e = std::getenv("PS2X_VU1_NATIVE_FAMILY"); e && e[0] == '0')
 +                for (int k = 0; k < 12; ++k)
@@ -8423,11 +8483,11 @@ index 0000000..1038c66
 +
 +    const char *const kPassName[kPassCount] = {"outline B 04e0", "cel B 0440", "outline A 02e8", "cel A 0298", "stage A 0270", "stage B 04c8",
 +                                                 "cd4861d0 A 0260", "cd4861d0 B 04b0", "cd4861d0 first 0040", "2c730f37 A 0260", "2c730f37 B 04b0", "2c730f37 first 0040", "c04fb694 A 0260", "c04fb694 B 04b0", "c04fb694 first 0040", "41c24af8 A 0260", "41c24af8 B 04b0", "41c24af8 first 0040",
-+                                                 "outline first 0040", "cel first 0040", "stage first 0040"};
++                                                 "outline first 0040", "cel first 0040", "stage first 0040", "fog A 0270", "fog B 04c0"};
 +    // What PathInfo.facingNT / Stats.facingAdc count per pass.
 +    const char *const kExtraName[kPassCount] = {"facing ADC", "facing ADC", "facing ADC", "facing ADC", "clipper hand-overs", "clipper hand-overs",
 +                                                  "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs",
-+                                                  "facing ADC", "facing ADC", "clipper hand-overs"};
++                                                  "facing ADC", "facing ADC", "clipper hand-overs", "clipper hand-overs", "clipper hand-overs"};
 +    struct Stats
 +    {
 +        uint64_t batches = 0, vertices = 0, adcDetours = 0, facingAdc = 0;
@@ -9908,6 +9968,438 @@ index 0000000..1038c66
 +        return kOk;
 +    }
 +
++    // ---- Stage program with fog, set_f727afbf (round 39): the overworld's main program (Dragon Universe) and the
++    // rocky wasteland stage. Same batches as set_a4bd7311 (same input, same plane tests, same clipper hand-over), plus
++    // a fog value per vertex: qword 70 is loaded whole (vf18 = clamp limits x/y, scale z, end w); per vertex
++    // vf27.w = max(min((vf18.w - clip w) * vf18.z, vf18.x), vf18.y) is computed on the w lane alongside the position,
++    // vf27.xyz = the divided position, and the whole vf27 goes out as XYZF (FTOI4; F in the w word) instead of the
++    // position plus a base word. The ADC bit is added to the fog half-word the program reads back. The extra w-lane
++    // ops keep every operand four pairs after its producer, so (unlike set_a4bd7311 A) no stall per vertex; the only
++    // stall: a plane test that hits first (k = 0) adds 3 cycles (ILW in its delay slot, read by the next pair).
++    // Learn mode only (round 39 diagnosis): per batch, where the plane tests ran ("v<vertex>:<first hit or H for hand-over>").
++    char g_fogTrace[512];
++    int g_fogTraceLen = 0;
++    inline void fogTrace(int v, int k)
++    {
++        if (g_set.mode == 2 && g_fogTraceLen < 480)
++            g_fogTraceLen += std::snprintf(g_fogTrace + g_fogTraceLen, sizeof(g_fogTrace) - g_fogTraceLen, " v%d:%c", v, k < 0 ? 'H' : static_cast<char>('0' + k));
++    }
++    inline __m128 fogMin(__m128 v, __m128 lim) { return _mm_blend_ps(v, _mm_min_ps(norm(v), lim), 8); }
++    inline __m128 fogMax(__m128 v, __m128 lim) { return _mm_blend_ps(v, _mm_max_ps(norm(v), lim), 8); }
++
++    // Fog variant A: MSCNT entry 0x0270 (entry 0x0270-0x0290, set-up 0x0120-0x0188, per-vertex loop 0x0190-0x0230,
++    // plane tests 0x0298-0x0320 with the fog half-word read in the first test's delay slot, ADC 0x0358-0x0370,
++    // clipper call 0x0328, loop test 0x0248-0x0250 with the next vertex's fog start, XGKICK 0x0258, end 0x0270).
++    int fogA(VU1State &s, uint8_t *mem, uint32_t size, uint64_t budget, vu1native::Out &o)
++    {
++        g_fogTraceLen = 0;
++        g_fogTrace[0] = 0;
++        const uint32_t mask = size - 1u;
++        const uint32_t ring = size / 16u;
++        int32_t vi[16];
++        for (int k = 0; k < 16; ++k)
++            vi[k] = s.vi[k];
++        vi[1] = static_cast<int32_t>(s.top & 0x3FFu);
++        vi[10] = s16(static_cast<int32_t>(ldWord(mem, mask, static_cast<uint16_t>(vi[1]), 1) & 0xFFFFu));
++        const int n = static_cast<uint16_t>(vi[10]);
++        if (n == 0 || n > 67)
++            return kSize;
++        // Budget before the first store: entry 5 + set-up 14 pairs; worst case per vertex 21 + 2 + 18 + 4 + 2 + 3 stalls; tail 3.
++        if (19u + 50u * static_cast<uint32_t>(n) + 3u > budget)
++            return kBudget;
++        {
++            const uint32_t in = static_cast<uint32_t>(vi[1]) & (ring - 1u), inLen = 3u * n + 4u;
++            const uint32_t outStart = static_cast<uint32_t>(vi[1] + 205) & (ring - 1u), outLen = 3u * n + 3u;
++            if (ringOverlap(outStart, outLen, 70u, 5u, ring) || ringOverlap(outStart, outLen, in, inLen, ring) ||
++                ringOverlap(in, inLen, 70u, 5u, ring))
++                return kLayout;
++        }
++        uint32_t pairs = 5u, stalls = 0u;
++        const __m128 vf0 = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);
++        const __m128 m1 = norm(_mm_loadu_ps(s.vf[1])), m2 = norm(_mm_loadu_ps(s.vf[2])), m3 = norm(_mm_loadu_ps(s.vf[3])), m4 = norm(_mm_loadu_ps(s.vf[4]));
++        const __m128 c13 = norm(_mm_loadu_ps(s.vf[13])), c14 = norm(_mm_loadu_ps(s.vf[14])), c15 = norm(_mm_loadu_ps(s.vf[15])), c16 = norm(_mm_loadu_ps(s.vf[16]));
++        FA fa;
++        uint32_t clip = s.clip;
++        __m128 vf19 = ld(mem, mask, 74);
++        vi[3] = s16(vi[1] + 1);
++        __m128 vf20 = ld(mem, mask, vi[3]);
++        vi[2] = s16(vi[1] + 205);
++        st(mem, mask, vi[2], vf19);
++        __m128 acc = _mm_loadu_ps(s.acc), vf25;
++        {
++            const __m128 p = norm(vf20);
++            acc = MUL<15>(acc, m1, bc<0>(p), fa);
++            vi[8] = s16(vi[10] + 32767);
++            acc = MADD<15>(acc, acc, m2, bc<1>(p), fa);
++            vi[8] = s16(vi[8] + 1);
++            acc = MADD<15>(acc, acc, m3, bc<2>(p), fa);
++            vi[7] = s16(vi[2] + 2);
++            vf25 = MADD<15>(_mm_loadu_ps(s.vf[25]), acc, m4, bc<3>(p), fa);
++            stLane(mem, mask, vi[2], 0, static_cast<uint16_t>(vi[8]));
++        }
++        const __m128 vf18 = ld(mem, mask, 70);
++        const __m128 f18 = norm(vf18);
++        __m128 vf23 = vf0, vf24 = vf0;
++        vi[5] = -2;
++        __m128 vf27 = SUB<8>(_mm_loadu_ps(s.vf[27]), f18, bc<3>(norm(vf25)), fa);
++        auto div = [&](float &q, __m128 v) -> bool {
++            const float den = _mm_cvtss_f32(bc<3>(norm(v)));
++            if (den == 0.0f)
++                return false;
++            const float r = 1.0f / den;
++            if ((ordinaryMask(_mm_set1_ps(r)) & 1) == 0)
++                return false;
++            q = r;
++            return true;
++        };
++        float q;
++        uint32_t di = 0;
++        if (!div(q, vf25))
++            return fa.bad ? kRange : kDiv;
++        vi[6] = -2;
++        pairs += 14;
++        __m128 vf21 = _mm_loadu_ps(s.vf[21]), vf22 = _mm_loadu_ps(s.vf[22]), vf26 = _mm_loadu_ps(s.vf[26]);
++        __m128 vf28 = _mm_loadu_ps(s.vf[28]);
++        const __m128 k73 = ld(mem, mask, 73);
++        const __m128 k73n = norm(k73);
++        int detours = 0;
++        bool handover = false;
++        for (;;)
++        {
++            {
++                const __m128 p = norm(vf20);
++                acc = MUL<15>(acc, c13, bc<0>(p), fa);                    // 0190
++                vf22 = vf23;
++                acc = MADD<15>(acc, acc, c14, bc<1>(p), fa);              // 0198
++                vf23 = vf24;
++                acc = MADD<15>(acc, acc, c15, bc<2>(p), fa);              // 01a0
++                vf26 = ld(mem, mask, vi[3] + 1);
++                vf27 = MUL<8>(vf27, norm(vf27), bc<2>(f18), fa);          // 01a8
++                vi[13] = s16(vi[13] - 1);
++                vf24 = MADD<15>(vf24, acc, c16, bc<3>(p), fa);            // 01b0
++                vf21 = k73;
++            }
++            clip = ((clip << 6) | clipSelf(vf22)) & 0xFFFFFFu;            // 01b8
++            vf28 = ld(mem, mask, vi[3] + 2);
++            const __m128 qv = _mm_set1_ps(q); // ordinary (div() checks)
++            vf25 = MUL<15>(vf25, vf25, qv, fa);                           // 01c0
++            vi[4] = vi[5];
++            vf27 = fogMin(vf27, bc<0>(f18));                              // 01c8
++            vi[5] = vi[6];
++            clip = ((clip << 6) | clipSelf(vf23)) & 0xFFFFFFu;            // 01d0
++            vi[3] = s16(vi[3] + 3);
++            vf26 = MUL<15>(vf26, norm(vf26), k73n, fa);                   // 01d8
++            vf20 = ld(mem, mask, vi[3]);
++            clip = ((clip << 6) | clipSelf(vf24)) & 0xFFFFFFu;            // 01e0
++            vf27 = _mm_blend_ps(vf27, vf25, 7);
++            vf27 = fogMax(vf27, bc<1>(f18));                              // 01e8
++            vi[7] = s16(vi[7] + 3);
++            vf28 = MUL<7>(vf28, norm(vf28), qv, fa);                      // 01f0
++            vi[4] = s16(vi[4] + vi[5]);
++            vf26 = ftoiR<0>(vf26);                                        // 01f8
++            vi[10] = s16(vi[10] - 1);
++            {
++                const __m128 p = norm(vf20);
++                acc = MUL<15>(acc, m1, bc<0>(p), fa);                     // 0200
++                vi[1] = (clip & 63u) != 0u ? 1 : 0;
++                vf27 = ftoiR<4>(vf27);                                    // 0208
++                vi[4] = s16(vi[4] + vi[1]);
++                acc = MADD<15>(acc, acc, m2, bc<1>(p), fa);               // 0210
++                // As in familyPass: decline before storing anything computed from a refused lane.
++                if (fa.bad)
++                    return kRange;
++                st(mem, mask, vi[7] - 4, vf28);
++                acc = MADD<15>(acc, acc, m3, bc<2>(p), fa);               // 0218
++                st(mem, mask, vi[7] - 3, vf26);
++                vf25 = MADD<15>(vf25, acc, m4, bc<3>(p), fa);             // 0220
++                vi[6] = vi[1];
++            }
++            st(mem, mask, vi[7] - 2, vf27);                               // 0230 (delay slot of 0228)
++            pairs += 21;
++            if (s16(vi[13]) == 0)
++            {
++                pairs += 2;                                               // 0238-0240
++                vi[13] = 3;
++                if (s16(vi[4]) > 0)
++                {
++                    vi[11] = s16(static_cast<int32_t>(ldWord(mem, mask, vi[7] - 2, 3) & 0xFFFFu)); // 02a8
++                    const int k = planeHit(clip);
++                    fogTrace(n - s16(vi[10]), k);
++                    if (k < 0)
++                    {
++                        vi[1] = 0;
++                        pairs += 18;
++                        handover = true;
++                        break;
++                    }
++                    vi[1] = 1;
++                    // A hit in the first test: the ADC add reads vi11 one pair after its ILW (delay slot): 3 stall cycles.
++                    if (k == 0)
++                        stalls += 3;
++                    pairs += 3u * static_cast<uint32_t>(k + 1);
++                    vi[11] = s16(vi[11] + 32767);
++                    vi[11] = s16(vi[11] + 1);
++                    stLane(mem, mask, vi[7] - 2, 3, static_cast<uint16_t>(vi[11]));
++                    pairs += 4;
++                    ++detours;
++                }
++            }
++            const bool more = s16(vi[10]) != 0;                           // 0248
++            vf27 = SUB<8>(vf27, f18, bc<3>(norm(vf25)), fa);              // 0250
++            pairs += 2;
++            if (!more)
++            {
++                di = lastDiv(q, vf25);
++                break;
++            }
++            if (!div(q, vf25))
++                return fa.bad ? kRange : kDiv;
++        }
++        if (fa.bad)
++            return kRange;
++        if (g_set.corrupt && g_set.mode == 1)
++        {
++            const uint32_t addr = (static_cast<uint32_t>(vi[2] + 2) * 16u) & mask;
++            mem[addr] ^= 1u;
++        }
++        o = vu1native::Out{};
++        if (handover)
++        {
++            o.handover = pairs + stalls; // cycles from the run's start to the clipper-call pair
++            o.endPc = 0x0328u;
++            o.pairs = pairs;
++        }
++        else
++        {
++            o.kickDelta = pairs + stalls; // XGKICK right after the loop test's delay slot
++            pairs += 3;
++            if (o.kickDelta + 3u > budget)
++                return kBudget;
++            o.kickAddr = static_cast<uint16_t>(vi[2]);
++            o.tail = 3;
++            o.endPc = 0x0270u;
++            o.pairs = pairs;
++        }
++        auto put = [](float *d, __m128 v) { _mm_storeu_ps(d, v); };
++        put(s.vf[18], vf18); put(s.vf[19], vf19); put(s.vf[20], vf20); put(s.vf[21], vf21); put(s.vf[22], vf22);
++        put(s.vf[23], vf23); put(s.vf[24], vf24); put(s.vf[25], vf25); put(s.vf[26], vf26); put(s.vf[27], vf27);
++        put(s.vf[28], vf28); put(s.acc, acc);
++        for (int k = 0; k < 16; ++k)
++            s.vi[k] = vi[k];
++        s.q = q;
++        s.mac = fa.mac();
++        s.status = ((s.status & 0xFC0u) | fa.cur() | (fa.sticky() << 6) | di | (di << 6)) & 0xFFFu;
++        s.clip = clip;
++        o.clip = clip;
++        o.vertices = static_cast<uint32_t>(n);
++        g_lastPath = {n, detours, handover ? 1 : 0};
++        return kOk;
++    }
++
++    // Fog variant B: MSCNT entry 0x04C0 (entry 0x04C0-0x04E0, set-up 0x0380-0x03D8, per-vertex loop 0x03E0-0x0488,
++    // plane tests 0x04E8-0x0570, clipper call 0x0578, ADC 0x05A8-0x05C0, loop test 0x0490-0x0498, XGKICK 0x04A0,
++    // end 0x04C0). As variant B of set_a4bd7311 (plane tests for every vertex while one of the last three is outside;
++    // the GIF tag's count as given), but qword 72 is stored after every vertex (the next vertex overwrites it).
++    int fogB(VU1State &s, uint8_t *mem, uint32_t size, uint64_t budget, vu1native::Out &o)
++    {
++        g_fogTraceLen = 0;
++        g_fogTrace[0] = 0;
++        const uint32_t mask = size - 1u;
++        const uint32_t ring = size / 16u;
++        int32_t vi[16];
++        for (int k = 0; k < 16; ++k)
++            vi[k] = s.vi[k];
++        vi[1] = static_cast<int32_t>(s.top & 0x3FFu);
++        vi[10] = s16(static_cast<int32_t>(ldWord(mem, mask, static_cast<uint16_t>(vi[1]), 1) & 0xFFFFu));
++        const int n = static_cast<uint16_t>(vi[10]);
++        if (n == 0 || n > 67)
++            return kSize;
++        // Budget before the first store: entry 5 + set-up 12 pairs; worst case per vertex 22 + 18 + 4 + 2 + 3 stalls; tail 4.
++        if (17u + 49u * static_cast<uint32_t>(n) + 4u > budget)
++            return kBudget;
++        {
++            const uint32_t in = static_cast<uint32_t>(vi[1]) & (ring - 1u), inLen = 3u * n + 4u;
++            const uint32_t outStart = static_cast<uint32_t>(vi[1] + 205) & (ring - 1u), outLen = 3u * n + 3u;
++            if (ringOverlap(outStart, outLen, 70u, 5u, ring) || ringOverlap(outStart, outLen, in, inLen, ring) ||
++                ringOverlap(in, inLen, 70u, 5u, ring))
++                return kLayout;
++        }
++        uint32_t pairs = 5u, stalls = 0u;
++        const __m128 vf0 = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);
++        const __m128 m1 = norm(_mm_loadu_ps(s.vf[1])), m2 = norm(_mm_loadu_ps(s.vf[2])), m3 = norm(_mm_loadu_ps(s.vf[3])), m4 = norm(_mm_loadu_ps(s.vf[4]));
++        const __m128 c13 = norm(_mm_loadu_ps(s.vf[13])), c14 = norm(_mm_loadu_ps(s.vf[14])), c15 = norm(_mm_loadu_ps(s.vf[15])), c16 = norm(_mm_loadu_ps(s.vf[16]));
++        FA fa;
++        uint32_t clip = s.clip;
++        __m128 vf19 = ld(mem, mask, 74);
++        vi[3] = s16(vi[1] + 1);
++        __m128 vf20 = ld(mem, mask, vi[3]);
++        vi[2] = s16(vi[1] + 205);
++        st(mem, mask, vi[2], vf19);
++        __m128 acc = _mm_loadu_ps(s.acc), vf25;
++        {
++            const __m128 p = norm(vf20);
++            acc = MUL<15>(acc, m1, bc<0>(p), fa);
++            vi[5] = -2;
++            acc = MADD<15>(acc, acc, m2, bc<1>(p), fa);
++            vi[6] = -2;
++            acc = MADD<15>(acc, acc, m3, bc<2>(p), fa);
++            vi[7] = s16(vi[2] + 2);
++            vf25 = MADD<15>(_mm_loadu_ps(s.vf[25]), acc, m4, bc<3>(p), fa);
++        }
++        const __m128 vf18 = ld(mem, mask, 70);
++        const __m128 f18 = norm(vf18);
++        __m128 vf23 = vf0, vf24 = vf0;
++        stLane(mem, mask, vi[2], 0, static_cast<uint16_t>(vi[10]));
++        __m128 vf27 = SUB<8>(_mm_loadu_ps(s.vf[27]), f18, bc<3>(norm(vf25)), fa);
++        auto div = [&](float &q, __m128 v) -> bool {
++            const float den = _mm_cvtss_f32(bc<3>(norm(v)));
++            if (den == 0.0f)
++                return false;
++            const float r = 1.0f / den;
++            if ((ordinaryMask(_mm_set1_ps(r)) & 1) == 0)
++                return false;
++            q = r;
++            return true;
++        };
++        float q;
++        uint32_t di = 0;
++        if (!div(q, vf25))
++            return fa.bad ? kRange : kDiv;
++        pairs += 12;
++        __m128 vf21 = _mm_loadu_ps(s.vf[21]), vf22 = _mm_loadu_ps(s.vf[22]), vf26 = _mm_loadu_ps(s.vf[26]);
++        __m128 vf28 = _mm_loadu_ps(s.vf[28]), vf29 = _mm_loadu_ps(s.vf[29]);
++        const __m128 k72 = ld(mem, mask, 72);
++        const __m128 k73 = ld(mem, mask, 73);
++        const __m128 k73n = norm(k73);
++        int detours = 0;
++        bool handover = false;
++        for (;;)
++        {
++            {
++                const __m128 p = norm(vf20);
++                acc = MUL<15>(acc, c13, bc<0>(p), fa);                    // 03e0
++                vf22 = vf23;
++                acc = MADD<15>(acc, acc, c14, bc<1>(p), fa);              // 03e8
++                vf23 = vf24;
++                acc = MADD<15>(acc, acc, c15, bc<2>(p), fa);              // 03f0
++                vi[4] = vi[5];
++                vf27 = MUL<8>(vf27, norm(vf27), bc<2>(f18), fa);          // 03f8
++                vi[5] = vi[6];
++                vf24 = MADD<15>(vf24, acc, c16, bc<3>(p), fa);            // 0400
++                vf21 = ld(mem, mask, vi[3] + 1);
++            }
++            clip = ((clip << 6) | clipSelf(vf22)) & 0xFFFFFFu;            // 0408
++            vf28 = ld(mem, mask, vi[3] + 2);
++            const __m128 qv = _mm_set1_ps(q);
++            vf25 = MUL<15>(vf25, vf25, qv, fa);                           // 0410
++            vf26 = k73;
++            vf27 = fogMin(vf27, bc<0>(f18));                              // 0418
++            vf29 = k72;
++            clip = ((clip << 6) | clipSelf(vf23)) & 0xFFFFFFu;            // 0420
++            vi[10] = s16(vi[10] - 1);
++            vf28 = MUL<7>(vf28, norm(vf28), qv, fa);                      // 0428
++            vf20 = ld(mem, mask, vi[3] + 3);
++            vf21 = MUL<15>(vf21, norm(vf21), k73n, fa);                   // 0430
++            vf27 = _mm_blend_ps(vf27, vf25, 7);
++            vf27 = fogMax(vf27, bc<1>(f18));                              // 0438
++            vi[7] = s16(vi[7] + 3);
++            clip = ((clip << 6) | clipSelf(vf24)) & 0xFFFFFFu;            // 0440
++            vi[3] = s16(vi[3] + 3);
++            {
++                const __m128 p = norm(vf20);
++                acc = MUL<15>(acc, m1, bc<0>(p), fa);                     // 0448
++                if (fa.bad)
++                    return kRange;
++                st(mem, mask, vi[7] - 4, vf28);
++                vf26 = ftoiR<0>(vf21);                                    // 0450
++                vi[4] = s16(vi[4] + vi[5]);
++                vf27 = ftoiR<4>(vf27);                                    // 0458
++                st(mem, mask, vi[7] - 1, vf29);
++                acc = MADD<15>(acc, acc, m2, bc<1>(p), fa);               // 0460
++                vi[1] = (clip & 63u) != 0u ? 1 : 0;
++                acc = MADD<15>(acc, acc, m3, bc<2>(p), fa);               // 0468
++                vi[4] = s16(vi[4] + vi[1]);
++                vf25 = MADD<15>(vf25, acc, m4, bc<3>(p), fa);             // 0470
++                vi[6] = vi[1];
++            }
++            st(mem, mask, vi[7] - 3, vf26);                               // 0478
++            st(mem, mask, vi[7] - 2, vf27);                               // 0488 (delay slot of 0480)
++            pairs += 22;
++            if (s16(vi[4]) > 0)
++            {
++                vi[11] = s16(static_cast<int32_t>(ldWord(mem, mask, vi[7] - 2, 3) & 0xFFFFu)); // 04f8
++                const int k = planeHit(clip);
++                fogTrace(n - s16(vi[10]), k);
++                if (k < 0)
++                {
++                    vi[1] = 0;
++                    pairs += 18;
++                    handover = true;
++                    break;
++                }
++                vi[1] = 1;
++                // A hit in the first test: the ADC add reads vi11 one pair after its ILW (delay slot): 3 stall cycles.
++                if (k == 0)
++                    stalls += 3;
++                pairs += 3u * static_cast<uint32_t>(k + 1);
++                vi[11] = s16(vi[11] + 32767);
++                vi[11] = s16(vi[11] + 1);
++                stLane(mem, mask, vi[7] - 2, 3, static_cast<uint16_t>(vi[11]));
++                pairs += 4;
++                ++detours;
++            }
++            const bool more = s16(vi[10]) != 0;                           // 0490
++            vf27 = SUB<8>(vf27, f18, bc<3>(norm(vf25)), fa);              // 0498
++            pairs += 2;
++            if (!more)
++            {
++                di = lastDiv(q, vf25);
++                break;
++            }
++            if (!div(q, vf25))
++                return fa.bad ? kRange : kDiv;
++        }
++        if (fa.bad)
++            return kRange;
++        if (g_set.corrupt && g_set.mode == 1)
++        {
++            const uint32_t addr = (static_cast<uint32_t>(vi[2] + 2) * 16u) & mask;
++            mem[addr] ^= 1u;
++        }
++        o = vu1native::Out{};
++        if (handover)
++        {
++            o.handover = pairs + stalls;
++            o.endPc = 0x0578u;
++            o.pairs = pairs;
++        }
++        else
++        {
++            o.kickDelta = pairs + stalls;
++            pairs += 4;
++            if (o.kickDelta + 4u > budget)
++                return kBudget;
++            o.kickAddr = static_cast<uint16_t>(vi[2]);
++            o.tail = 4;
++            o.endPc = 0x04C0u;
++            o.pairs = pairs;
++        }
++        auto put = [](float *d, __m128 v) { _mm_storeu_ps(d, v); };
++        put(s.vf[18], vf18); put(s.vf[19], vf19); put(s.vf[20], vf20); put(s.vf[21], vf21); put(s.vf[22], vf22);
++        put(s.vf[23], vf23); put(s.vf[24], vf24); put(s.vf[25], vf25); put(s.vf[26], vf26); put(s.vf[27], vf27);
++        put(s.vf[28], vf28); put(s.vf[29], vf29); put(s.acc, acc);
++        for (int k = 0; k < 16; ++k)
++            s.vi[k] = vi[k];
++        s.q = q;
++        s.mac = fa.mac();
++        s.status = ((s.status & 0xFC0u) | fa.cur() | (fa.sticky() << 6) | di | (di << 6)) & 0xFFFu;
++        s.clip = clip;
++        o.clip = clip;
++        o.vertices = static_cast<uint32_t>(n);
++        g_lastPath = {n, detours, handover ? 1 : 0};
++        return kOk;
++    }
++
 +    // ---- Program family set_cd4861d0 / 2c730f37 / c04fb694 / 41c24af8 (round 34) ----
 +    // One program in four builds, with two switches: FLAT (2c730f37, 41c24af8: texture coordinates copied through,
 +    // not divided by w) and S = quadwords per input vertex (3: cd4861d0, 2c730f37; 2: c04fb694, 41c24af8; position
@@ -10178,6 +10670,10 @@ index 0000000..1038c66
 +        default:
 +            break;
 +        }
++        if (id == kFogFirstId)
++            return fogA(s, mem, size, budget, o);
++        if (id == kFogFirstId + 1)
++            return fogB(s, mem, size, budget, o);
 +        if (id >= kFirstFirstId)
 +        {
 +            const bool list = (ldWord(mem, size - 1u, static_cast<int32_t>(s.top & 0x3FFu), 0) & 1u) == 0u;
@@ -10207,6 +10703,8 @@ index 0000000..1038c66
 +        vu1native::Out out{};
 +        PathInfo path{};
 +        uint64_t printed = 0;
++        uint64_t budget = 0;  // round 39 fog diagnosis
++        int vi13Start = 0;
 +    };
 +    Learn g_learn;
 +}
@@ -10224,6 +10722,8 @@ index 0000000..1038c66
 +        auto isOutline = [&]() { if (prog == outline || std::strcmp(prog, "practice_top") == 0) { outline = prog; return true; } return false; };
 +        auto isCel = [&]() { if (prog == cel || std::strcmp(prog, "set_44370f5a") == 0) { cel = prog; return true; } return false; };
 +        auto isStage = [&]() { if (prog == stage || std::strcmp(prog, "set_a4bd7311") == 0) { stage = prog; return true; } return false; };
++        static const char *fog = nullptr;
++        auto isFog = [&]() { if (prog == fog || std::strcmp(prog, "set_f727afbf") == 0) { fog = prog; return true; } return false; };
 +        if (!prog)
 +            return -1;
 +        if (pc == 0x0260u || pc == 0x04B0u || pc == 0x0040u)
@@ -10297,6 +10797,16 @@ index 0000000..1038c66
 +        {
 +            g_lastId = 5;
 +            return 5;
++        }
++        if (pc == 0x0270u && g_set.pass[kFogFirstId] && isFog())
++        {
++            g_lastId = kFogFirstId;
++            return kFogFirstId;
++        }
++        if (pc == 0x04C0u && g_set.pass[kFogFirstId + 1] && isFog())
++        {
++            g_lastId = kFogFirstId + 1;
++            return kFogFirstId + 1;
 +        }
 +        return -1;
 +    }
@@ -10417,6 +10927,8 @@ index 0000000..1038c66
 +            return;
 +        }
 +        g_learn.predicted = s;
++        g_learn.budget = budget;
++        g_learn.vi13Start = s.vi[13];
 +        g_learn.mem.assign(mem, mem + size);
 +        Out o;
 +        const int r = runPass(id, g_learn.predicted, g_learn.mem.data(), size, budget, o);
@@ -10495,6 +11007,14 @@ index 0000000..1038c66
 +        ++st.cycleDiff[{g_learn.path.n, g_learn.path.detours, g_learn.path.facingNT, dc}];
 +        if (dc != 0)
 +            ++st.cycleWrong;
++        if (g_learnId >= kFogFirstId && (dc != 0 || ended == ho || s.pc != g_learn.out.endPc))
++        {
++            static int s_fogPrinted = 0;
++            if (s_fogPrinted++ < 60)
++                std::fprintf(stderr, "[fogdiag] %s n=%d dc=%d predicted %s %u, actual pc 0x%04x ended %d (predicted end pc 0x%04x) budget %llu vi13start %d path:%s\n",
++                             kPassName[g_learnId], g_learn.path.n, dc, ho ? "handover" : "kick", ho ? g_learn.out.handover : g_learn.out.kickDelta,
++                             s.pc, ended ? 1 : 0, g_learn.out.endPc, (unsigned long long)g_learn.budget, g_learn.vi13Start, g_fogTrace);
++        }
 +        if (bad.empty())
 +            ++st.exact;
 +        else

@@ -102,6 +102,8 @@ pcsx2_source() {
         { [ "$(git rev-parse HEAD 2>/dev/null)" = "$PCSX2_COMMIT" ] || git -c advice.detachedHead=false checkout -q "$PCSX2_COMMIT"; })
     # Our small PCSX2 change (patches/pcsx2-gs-changes.diff: the GIF Transfer guard, round 37). Applied once; skipped when
     # already in the tree.
+    # Required since round 39: alpha-1 shipped without it (not in the package list) and so built without the guard.
+    [ -s "$HERE/patches/pcsx2-gs-changes.diff" ] || { echo "missing patches/pcsx2-gs-changes.diff (PCSX2 GIF guard): incomplete package"; exit 1; }
     if [ -s "$HERE/patches/pcsx2-gs-changes.diff" ]; then
         (cd "$PCSX2_SRC" &&
             if git apply --reverse --check "$HERE/patches/pcsx2-gs-changes.diff" 2>/dev/null; then echo "PCSX2 patch already applied"
