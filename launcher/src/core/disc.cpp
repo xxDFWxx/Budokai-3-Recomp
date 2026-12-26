@@ -12,7 +12,7 @@
 namespace b3 {
 namespace {
 constexpr uint32_t kSector = 2048;
-constexpr uint64_t kMinIsoBytes = 1500ull * 1024 * 1024;  // same floor as install.sh
+constexpr uint64_t kMinIsoBytes = 1500ull * 1024 * 1024;  // same floor as install-engine.sh
 uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
 }  // namespace
 

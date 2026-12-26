@@ -9,7 +9,7 @@
 namespace b3 {
 namespace fs = std::filesystem;
 
-// The one executable this release supports (USA Greatest Hits, SLUS-20998). Same values as install.sh/setup.sh.
+// The one executable this release supports (USA Greatest Hits, SLUS-20998). Same values as install-engine.sh/setup.sh.
 inline constexpr const char* kElfSha256GreatestHits =
     "6056c2ebc55b6452acc2cc95164a11a4bf7238f095e212f1c47ba4459f7d4379";
 inline constexpr const char* kElfSha256Deluxe =  // maintainer's own use only (B3_ALLOW_DELUXE=1)

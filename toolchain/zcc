@@ -1,0 +1,20 @@
+#!/bin/bash
+# The C compiler (Zig's clang) for x86-64 Linux; run as "zc++" it is the C++ compiler. B3_GLIBC = oldest glibc to run on (2.35).
+# - clang's -march spelling -> Zig's (x86-64-v3 -> x86_64_v3)
+# - Zig turns every -O1/-O2/-O3/-Ofast into clang -O2: the file's own last -O level goes straight to clang (-Xclang -O<n>, after
+#   Zig's), so generated game code stays -O1 and the hot list and the runtime -O3; frame pointers are dropped like clang does.
+# - linking only: allow newer glibc symbols inside the system's own libraries.
+self="${BASH_SOURCE[0]}"; zig="${self%/*}/../zig/ziglang/zig"
+mode=cc; [ "${self##*/}" = zc++ ] && mode=c++
+target="x86_64-linux-gnu.${B3_GLIBC:-2.35}"
+a=(); lvl=""; comp=0
+for x in "$@"; do case "$x" in
+    -march=x86-64-v3) a+=(-march=x86_64_v3) ;; -march=x86-64) a+=(-march=x86_64) ;;
+    -O0|-O1|-O2|-O3|-Os|-Oz) lvl="$x"; a+=("$x") ;; -Ofast) lvl=-O3; a+=("$x") ;;
+    -c) comp=1; a+=("$x") ;;
+    *) a+=("$x") ;; esac; done
+if [ $comp = 1 ]; then
+    extra=(); case "$lvl" in -O1|-O3) extra=(-Xclang "$lvl" -fomit-frame-pointer) ;; -O2) extra=(-fomit-frame-pointer) ;; esac
+    exec "$zig" $mode -target "$target" "${a[@]}" "${extra[@]}"
+fi
+exec "$zig" $mode -target "$target" -Wl,--allow-shlib-undefined "${a[@]}"

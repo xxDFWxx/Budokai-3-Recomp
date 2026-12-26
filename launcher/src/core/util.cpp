@@ -130,6 +130,10 @@ fs::path game_dir() {
     if (std::string o = env("B3_GAME_DIR"); !o.empty()) return fs::absolute(o);
     return data_dir() / "game";
 }
+fs::path work_dir() {
+    if (std::string o = env("B3_WORK"); !o.empty()) return fs::absolute(o);
+    return data_dir() / "work";
+}
 fs::path logs_dir() { return data_dir() / "logs"; }
 fs::path backups_dir() { return data_dir() / "save-backups"; }
 
@@ -138,6 +142,17 @@ std::string program_version() {
     if (!v) return "dev";
     std::string t = trim(*v);
     return t.empty() ? "dev" : t;
+}
+
+uint64_t folder_bytes(const fs::path& p) {
+    uint64_t n = 0;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(p, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_regular_file(e2) && !it->is_symlink(e2)) n += it->file_size(e2);
+    }
+    return n;
 }
 
 bool is_inside(const fs::path& p, const fs::path& root) {

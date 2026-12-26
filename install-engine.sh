@@ -1,0 +1,184 @@
+#!/bin/bash
+# Budokai 3 (Recomp): builds the game from your own disc on plain SteamOS or another Linux PC. No root, no container.
+# The launcher runs this for you; it also works in a terminal.
+#
+# What it does, in order:
+#   1. checks this machine: Linux, x86-64 CPU with AVX2, the few system programs it needs, free disk, memory
+#   2. finds your game: a Budokai 3 ISO (USA Greatest Hits) or an already extracted disc folder, and checks SLUS_209.98 by checksum
+#   3. extracts the ISO into game/disc (only if needed; your ISO is never changed)
+#   4. after an earlier install: backs up your memory cards, and takes the old version's patches off
+#   5. builds the game: downloads the build tools, PS2Recomp and PCSX2's renderer (fixed versions, tools checked by sha256), applies
+#      our patches, translates the game, compiles - about 60-90 minutes on a Steam Deck
+#   6. writes game/settings.txt if there is none (the launcher asks the picture questions)
+#   7. prepares the graphics: a hidden, silent one-minute run, so the first real start stutters less
+#
+# Usage:   ./install-engine.sh [path to your .iso or extracted disc folder]
+# Everything it makes goes into the data folder (~/.local/share/budokai3-recomp), never into this program folder:
+#   game/ (the built game, disc files, saves, settings), work/ (build files), save-backups/, logs/
+# Environment: B3_DATA_DIR another data folder; B3_GAME_DIR another game folder; B3_WORK another build folder; JOBS compile jobs;
+#   B3_ENGINE=1 (the launcher) also prints @@B3 lines (launcher/README.md, "Engine protocol"); B3_NO_WARMUP=1 skips step 7.
+# Nothing from the game is in this package. Everything taken from the game is made here, from your disc.
+set -euo pipefail
+unset LD_PRELOAD LD_LIBRARY_PATH   # Steam sets these for what it starts; they must not reach the compiler
+
+PKG="$(cd "$(dirname "$0")" && pwd)"
+case "${1:-}" in -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+DATA="${B3_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/budokai3-recomp}"
+GAME="${B3_GAME_DIR:-$DATA/game}"
+WORK="${B3_WORK:-$DATA/work}"
+DISC="$GAME/disc"
+STATE="$GAME/.installed"
+NEED_MB=12000         # everything together: disc files 2.4 GB, build files 7 GB, tools and their cache 1.3 GB, the game 0.5 GB
+STEPS=7
+ENGINE="${B3_ENGINE:-0}"
+ELF_SHA256_GH=6056c2ebc55b6452acc2cc95164a11a4bf7238f095e212f1c47ba4459f7d4379
+ELF_SHA256_DELUXE=b3de2d5e17b2374abcc2a61a430752edf862544ad6dad081bba7abd3d96dd81a   # only with B3_ALLOW_DELUXE=1 (maintainer's own use)
+
+# ---------------------------------------------------------------- output helpers
+mkdir -p "$DATA/logs" "$GAME" "$WORK"
+if [ "$ENGINE" = 1 ]; then LOG="$DATA/logs"   # the launcher keeps the log
+else LOG="$DATA/logs/install-$(date +%Y-%m-%d_%H%M%S).txt"; exec > >(tee -a "$LOG") 2>&1; fi
+T0=$(date +%s); N=0
+step() { N=$((N + 1)); echo; if [ "$ENGINE" = 1 ]; then echo "@@B3 STEP $N $STEPS ${*%% (*}"; fi
+         echo "[$N/$STEPS] $*   ($(date +%H:%M), $(( ($(date +%s) - T0) / 60 )) min so far)"; }
+info() { echo "      $*"; }
+die()  { # die "what went wrong" "what to do" ...   (stderr: die is also called inside $(check_elf ...))
+    { echo; if [ "$ENGINE" = 1 ]; then echo "@@B3 ERROR $1"; for l in "${@:2}"; do echo "@@B3 HINT $l"; done; fi
+      echo "ERROR: $1"; for l in "${@:2}"; do echo "  -> $l"; done
+      echo "  The full log is in $LOG. Your saves were not deleted."; } >&2; exit 1; }
+echo "== Budokai 3 (Recomp) setup, $(date '+%Y-%m-%d %H:%M'), version $(cat "$PKG/VERSION" 2>/dev/null || echo dev)"
+trap 'die "setup stopped unexpectedly (install-engine.sh line $LINENO)." "Try again: finished parts are kept. If it happens again, please report it with the log."' ERR
+exec 9> "$WORK/.lock"; flock -n 9 || die "another install is already running." "Wait for it to finish, or restart the Deck if you can't find it."
+
+# ---------------------------------------------------------------- 1. machine checks
+step "Checking this machine"
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || die "this is $(uname -s) on $(uname -m); the game needs 64-bit x86 Linux."
+flags=" $(grep -m1 '^flags' /proc/cpuinfo | cut -d: -f2-) "
+for f in avx2 bmi2 fma movbe; do
+    [[ "$flags" == *" $f "* ]] || die "the CPU has no $f: the game needs an x86-64-v3 CPU (Intel Haswell 2013 / AMD Zen or newer)."
+done
+info "CPU ok: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')"
+. /etc/os-release 2>/dev/null || true; info "system: ${PRETTY_NAME:-unknown} ${VERSION_ID:-}"
+miss=(); for c in git curl python3 tar zstd sha256sum cmp diff flock awk nm objcopy strip; do command -v "$c" >/dev/null || miss+=("$c"); done
+[ ${#miss[@]} -eq 0 ] || die "missing system programs: ${miss[*]}." "SteamOS has them all; on another Linux, install them (objcopy and strip are in binutils) and try again."
+mkdir -p "$DISC"; used_mb=$(du -smc "$WORK" "$DISC" | tail -1 | cut -f1); need_mb=$(( NEED_MB - ${used_mb:-0} )); [ "$need_mb" -lt 2000 ] && need_mb=2000
+free_mb=$(df -P -BM "$WORK" | awk 'NR==2 {gsub("M","",$4); print $4}')
+[ "$free_mb" -ge "$need_mb" ] || die "not enough free space: $((free_mb / 1000)) GB free, the build needs about $(( (need_mb + 999) / 1000 )) GB more." "Free some space, then try again. Finished parts are kept."
+info "disk ok: $((free_mb / 1000)) GB free (needs about $(( (need_mb + 999) / 1000 )) GB)"
+mem_mb=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo); cpus=$(nproc)
+[ "$mem_mb" -ge 3000 ] || die "only $mem_mb MB of memory free; compiling needs at least 3 GB." "Close other programs (browsers, games) and try again."
+jobs=$(( mem_mb / 1500 )); [ "$jobs" -gt "$cpus" ] && jobs=$cpus; [ "$jobs" -gt 4 ] && jobs=4
+JOBS="${JOBS:-$jobs}"; info "memory ok: $mem_mb MB free, $JOBS compile jobs at once"
+
+# ---------------------------------------------------------------- 2. find the game
+step "Finding your game disc"
+src="${1:-}"
+if [ -z "$src" ]; then
+    [ -f "$DISC/SLUS_209.98" ] || die "no game disc given." "Give the path to your Budokai 3 ISO (USA Greatest Hits, made from your own disc)."
+    src="$DISC"
+fi
+[ -e "$src" ] || die "not found: $src" "If it is on an SD card or a USB drive, check that it is connected."
+src="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
+unsupported() { die "this is not a supported Budokai 3 version (SLUS_209.98 checksum $1)." "Supported: the USA Greatest Hits release, SLUS-20998." \
+                    "PAL and Japanese versions, the first USA print and mods do not work with this build."; }
+check_elf() {  # check_elf FILE -> prints the edition, or dies
+    local sha; sha=$(sha256sum "$1" | cut -d' ' -f1)
+    case "$sha" in
+        "$ELF_SHA256_GH") echo "Greatest Hits (USA)" ;;
+        "$ELF_SHA256_DELUXE") [ "${B3_ALLOW_DELUXE:-0}" = 1 ] || unsupported "$sha"; echo "Deluxe Edition Beta 1 mod" ;;
+        *) unsupported "$sha" ;;
+    esac; }
+info "using $src"
+
+# ---------------------------------------------------------------- 3. extract or copy into game/disc
+step "Preparing the disc files"
+have_disc=0; [ -f "$DISC/SLUS_209.98" ] && [ -f "$DISC/.complete" ] && have_disc=1
+if [ "$src" = "$DISC" ]; then :
+elif [ $have_disc = 1 ]; then info "the disc files are already there: keeping them"
+else
+    tmp="$GAME/disc.partial"; rm -rf "${tmp:?}"
+    if [ -d "$src" ]; then
+        [ -f "$src/SLUS_209.98" ] || die "$src has no SLUS_209.98." "Give the folder that holds SLUS_209.98, SYSTEM.CNF, MODULES and USR."
+        check_elf "$src/SLUS_209.98" >/dev/null
+        info "copying $src (about 2.4 GB)"; mkdir -p "$tmp"; cp -r "$src"/. "$tmp"/; rm -rf "${tmp:?}/mc0" "${tmp:?}/mc1"
+    else
+        case "${src,,}" in *.iso) ;; *) die "$src is not an .iso file or a folder." ;; esac
+        iso_mb=$(( $(stat -c %s "$src") / 1048576 ))
+        [ "$iso_mb" -gt 1500 ] || die "$src is only $iso_mb MB; a Budokai 3 ISO is about 2.3-4.3 GB. Is the copy complete?"
+        info "extracting $(basename "$src") ($iso_mb MB); your ISO is only read"
+        python3 -I "$PKG/scripts/iso_extract.py" "$src" "$tmp" || die "could not read the ISO." "Is it a PS2 DVD image (.iso)? BIN/CUE, CHD and CSO are not supported: convert to ISO first."
+        [ -f "$tmp/SLUS_209.98" ] || { rm -rf "${tmp:?}"; die "the ISO has no SLUS_209.98: it is not Budokai 3 (USA)."; }
+        check_elf "$tmp/SLUS_209.98" >/dev/null
+    fi
+    # Saves from an earlier, unfinished or damaged disc folder move across; nothing is thrown away.
+    for m in mc0 mc1; do [ -d "$DISC/$m" ] && mv "$DISC/$m" "$tmp/$m"; done
+    if [ -e "$DISC" ]; then rm -rf "${GAME:?}/disc"; fi
+    mv "$tmp" "$DISC"
+fi
+edition=$(check_elf "$DISC/SLUS_209.98")
+for p in SYSTEM.CNF MODULES USR; do [ -e "$DISC/$p" ] || die "game/disc/$p is missing: the disc files are incomplete." "Try again and choose your ISO, so they are extracted afresh."; done
+mkdir -p "$DISC/mc0" "$DISC/mc1"; touch "$DISC/.complete"
+info "game: $edition, files in $DISC"
+
+# ---------------------------------------------------------------- 4. saves and updates
+step "Checking for an earlier install"
+version=$(cat "$PKG/VERSION" 2>/dev/null || echo dev)
+patch_sum=$(sha256sum "$PKG/patches/all-runtime-changes.diff" | cut -c1-16)
+if [ -f "$STATE" ]; then
+    info "installed before: version $(sed -n 's/^version=//p' "$STATE") (this one: $version)"
+    if [ "$ENGINE" != 1 ] && [ -n "$(ls -A "$DISC/mc0" "$DISC/mc1" 2>/dev/null)" ]; then   # the launcher makes its own backup first
+        b="$DATA/save-backups/$(date +%Y-%m-%d_%H%M%S)-before-install"; mkdir -p "$b"; cp -a "$DISC/mc0" "$DISC/mc1" "$b"/
+        diff -r "$DISC/mc0" "$b/mc0" >/dev/null && diff -r "$DISC/mc1" "$b/mc1" >/dev/null || die "the save backup in $b does not match." "Check the drive; nothing else was changed."
+        info "saves backed up to $b"
+    fi
+else info "first install"; fi
+# A newer patch cannot go on top of an older one: take the old one off first, using the copy kept in work/.
+swap_patch() { # swap_patch TREE NEW_PATCH KEPT_COPY
+    local tree=$1 new=$2 kept=$3
+    [ -d "$tree/.git" ] || return 0
+    if git -C "$tree" apply --reverse --check "$new" 2>/dev/null; then return 0; fi    # already this version
+    if git -C "$tree" apply --check "$new" 2>/dev/null; then return 0; fi              # nothing applied yet
+    if [ -f "$kept" ] && git -C "$tree" apply --reverse "$kept" 2>/dev/null; then info "old patches taken off ${tree##*/}"; return 0; fi
+    info "${tree##*/} cannot be updated in place: it is downloaded again (your game and saves are not touched)"
+    rm -rf "${tree:?}"
+}
+swap_patch "$WORK/PS2Recomp" "$PKG/patches/all-runtime-changes.diff" "$WORK/applied-runtime-changes.diff"
+swap_patch "$WORK/pcsx2-gs" "$PKG/patches/pcsx2-gs-changes.diff" "$WORK/applied-pcsx2-gs-changes.diff"
+cp "$PKG/patches/all-runtime-changes.diff" "$WORK/applied-runtime-changes.diff"
+cp "$PKG/patches/pcsx2-gs-changes.diff" "$WORK/applied-pcsx2-gs-changes.diff"
+
+# ---------------------------------------------------------------- 5. build
+step "Building the game from your disc (60-90 min on a Steam Deck)"
+export B3_PORTABLE=1 B3_ELF="$DISC/SLUS_209.98" B3_TEST="$GAME" B3_WORK="$WORK" B3_TOOLCHAIN="$WORK/toolchain" JOBS
+/bin/bash "$PKG/setup.sh" all 9>&- || die "the build stopped (see the last lines above)." \
+    "Most common: no internet connection, a full drive, or too little free memory (close other programs)." \
+    "Try again: finished parts are kept and skipped."
+[ -x "$GAME/ps2EntryRunner" ] && [ -x "$GAME/run.sh" ] || die "the build finished but the game program is missing."
+nolib=$(ldd "$GAME/ps2EntryRunner" | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+[ -z "$nolib" ] || die "the game is built, but this system lacks libraries it needs: $nolib" "SteamOS has them all; on another Linux, install the packages that contain them and try again."
+printf 'version=%s\npatch=%s\nedition=%s\ndate=%s\n' "$version" "$patch_sum" "$edition" "$(date '+%Y-%m-%d %H:%M')" > "$STATE"
+
+# ---------------------------------------------------------------- 6. picture settings
+step "Picture settings"
+if [ ! -f "$GAME/settings.txt" ]; then
+    { echo "# Budokai 3 (Recomp) settings. Change them in the launcher (hold Select while it starts > Settings), or edit this file."
+      echo "# A Steam launch option wins over this file, e.g.  PS2X_WIDESCREEN=16:9 %command%"
+      echo "widescreen = 4:3    # 4:3 (original), 16:10 (Steam Deck screen), 16:9 (most TVs/monitors), auto (follows the window)"
+      echo "upscale = 1    # 1 (PS2 resolution), 2, 3 (sharper)"; } > "$GAME/settings.txt"
+fi
+info "$(grep -E '^(widescreen|upscale)' "$GAME/settings.txt" | cut -d'#' -f1 | tr -s ' \n' ' ')"
+
+# ---------------------------------------------------------------- 7. shader warm-up (never fails the install)
+step "Preparing the graphics (about a minute)"
+if [ "${B3_NO_WARMUP:-0}" = 1 ]; then info "skipped"
+elif [ -z "${DISPLAY:-}" ]; then info "skipped: no screen here (the first start may stutter a little)"
+else
+    PS2X_WARMUP=60 PS2X_DECK_PAD=0 B3_LOG="$WORK/warm-up-log.txt" timeout -k 5 120 /bin/bash "$GAME/run.sh" >/dev/null 2>&1 9>&- || true
+    if grep -aq '^\[warm-up\] done' "$WORK/warm-up-log.txt" 2>/dev/null; then info "done: $(du -sh "$GAME/pcsx2-cache" 2>/dev/null | cut -f1) of prepared graphics"
+    else info "NOTE: the preparation run did not finish (details: $WORK/warm-up-log.txt). The game is installed; the first start may stutter a little."; fi
+fi
+
+info "writing everything to the drive"; sync
+echo; echo "== Done in $(( ($(date +%s) - T0) / 60 )) min. The game is in $GAME, your saves in $DISC/mc0."
+if [ "$ENGINE" = 1 ]; then echo "@@B3 DONE"; fi
+exit 0

@@ -11,8 +11,10 @@
 #include "../src/core/disc.h"
 #include "../src/core/engine.h"
 #include "../src/core/json.h"
+#include "../src/core/proc.h"
 #include "../src/core/saves.h"
 #include "../src/core/sha256.h"
+#include "../src/core/shortcuts.h"
 #include "../src/core/system.h"
 #include "../src/core/update.h"
 #include "../src/core/util.h"
@@ -194,6 +196,7 @@ static void test_saves_and_paths(const fs::path& tmp) {
     setenv("B3_DATA_DIR", (tmp / "data").c_str(), 1);
     unsetenv("B3_GAME_DIR");
     CHECK(game_dir() == tmp / "data" / "game");
+    CHECK(work_dir() == tmp / "data" / "work");
     CHECK(is_inside(tmp / "data" / "game", tmp / "data"));
     CHECK(!is_inside(tmp / "data", tmp / "data"));
     CHECK(!is_inside(tmp / "data" / ".." / "x", tmp / "data"));
@@ -238,6 +241,76 @@ static void test_saves_and_paths(const fs::path& tmp) {
     CHECK(have_from_alpha && have_before_import);
 }
 
+// One entry of Steam's binary list, with the field names and order Steam writes.
+static std::string vdf_entry(int n, const std::string& name, const std::string& exe, const std::string& options) {
+    auto s = [](const std::string& k, const std::string& v) { return std::string(1, '\1') + k + '\0' + v + '\0'; };
+    auto i = [](const std::string& k, uint32_t v) {
+        std::string o = std::string(1, '\2') + k + '\0';
+        for (int b = 0; b < 4; b++) o += char((v >> (8 * b)) & 0xFF);
+        return o;
+    };
+    return std::string(1, '\0') + std::to_string(n) + '\0' + i("appid", 0x08080100u + uint32_t(n)) + s("AppName", name) + s("Exe", "\"" + exe + "\"") +
+           s("StartDir", "/old/") + s("icon", "/art/i.png") + s("ShortcutPath", "/old.desktop") + s("LaunchOptions", options) + i("IsHidden", 0) +
+           std::string("\0tags\0", 6) + s("0", "Fighting") + "\x08\x08";
+}
+static void test_shortcuts(const fs::path& tmp) {
+    auto file = [](const std::string& body) { return std::string("\0shortcuts\0", 11) + body + "\x08\x08"; };
+    const std::string us = "/home/x/budokai3-recomp/budokai3-launcher", nm = "Budokai 3 (Recomp)";
+    const std::string other = vdf_entry(0, "Dragon Ball Z Budokai 3 Deluxe", "/usr/bin/pcsx2", ""), last = vdf_entry(2, "Other", "/x", "");
+    const std::string old = file(other + vdf_entry(1, "Budokai 3 (recomp)", "/a/game/run.sh", "PS2X_GS_UPSCALE=2 %command%") + last);
+    auto l = parse_shortcuts(old);
+    CHECK(l && l->size() == 3 && (*l)[1].name.value == "Budokai 3 (recomp)" && (*l)[1].exe.value == "\"/a/game/run.sh\"");
+    CHECK(parse_shortcuts(file("")) && parse_shortcuts(file(""))->empty());
+    CHECK(!parse_shortcuts("") && !parse_shortcuts("junk") && !parse_shortcuts(old.substr(0, old.size() - 1)) && !parse_shortcuts(old + "x"));
+    auto n = retarget_shortcut(old, 1, nm, us, "/home/x/budokai3-recomp/", "/new.desktop");
+    CHECK(n.has_value());
+    if (n) {
+        auto m = parse_shortcuts(*n);
+        CHECK(m && m->size() == 3 && (*m)[1].name.value == nm && (*m)[1].exe.value == "\"" + us + "\"");
+        CHECK(n->find("PS2X_GS_UPSCALE=2 %command%") != std::string::npos && n->find("/art/i.png") != std::string::npos);
+        CHECK(n->compare(0, 11 + other.size(), old, 0, 11 + other.size()) == 0);                     // the entry before: same bytes
+        CHECK(n->substr(n->size() - last.size() - 2) == old.substr(old.size() - last.size() - 2));  // and the one after
+    }
+    CHECK(!retarget_shortcut(old, 3, nm, us, "/", "/d"));
+    const fs::path steam = tmp / "steam";
+    CHECK(plan_shortcut(steam, nm, us).kind == ShortcutPlan::Add);  // no Steam folder at all
+    const fs::path f = steam / "userdata" / "123" / "config" / "shortcuts.vdf";
+    write_file_atomic(steam / "userdata" / "0" / "config" / "shortcuts.vdf", file(other));
+    write_file_atomic(f, old);
+    auto p = plan_shortcut(steam, nm, us);
+    CHECK(p.kind == ShortcutPlan::Reuse && p.changes.size() == 1 && p.old_exe == "/a/game/run.sh" && p.old_name == "Budokai 3 (recomp)");
+    std::string err;
+    CHECK(apply_shortcut_plan(p, nm, us, "/home/x/budokai3-recomp/", "/new.desktop", &err));
+    CHECK(plan_shortcut(steam, nm, us).kind == ShortcutPlan::AlreadyThere);
+    CHECK(read_file(f).value_or("") == n.value_or("-"));
+    int backups = 0;
+    for (auto& e : fs::directory_iterator(f.parent_path()))
+        if (e.path().filename().string().find("budokai3-backup") != std::string::npos && read_file(e.path()).value_or("") == old) backups++;
+    CHECK(backups == 1);
+    CHECK(!apply_shortcut_plan(p, "Not There", us, "/", "/d", &err));                                 // the entry vanished meanwhile
+    write_file_atomic(f, "damaged");
+    CHECK(plan_shortcut(steam, nm, us).kind == ShortcutPlan::Add);
+    CHECK(!apply_shortcut_plan(p, nm, us, "/", "/d", &err) && read_file(f).value_or("") == "damaged");  // never written
+    // A real list, if one is given (read-only): it must parse, and changing an entry must not disturb the others.
+    if (const char* real = std::getenv("B3_TEST_VDF")) {
+        const auto data = read_file(real);
+        const auto rl = data ? parse_shortcuts(*data) : std::nullopt;
+        CHECK(rl && !rl->empty());
+        int changed = 0;
+        for (size_t i = 0; rl && i < rl->size(); i++) changed += retarget_shortcut(*data, i, nm, us, "/s/", "/d.desktop").has_value();
+        CHECK(rl && changed == int(rl->size()));
+        std::printf("real list: %zu entries, all re-targeted in memory\n", rl ? rl->size() : 0);
+    }
+}
+static void test_child_env() {
+    setenv("LD_PRELOAD", "", 1);
+    setenv("LD_LIBRARY_PATH", "/nowhere", 1);
+    std::string out;
+    CHECK(run_and_wait({"sh", "-c", "echo [${LD_LIBRARY_PATH-unset}]"}, &out) == 0 && out == "[unset]\n");
+    unsetenv("LD_PRELOAD");
+    unsetenv("LD_LIBRARY_PATH");
+}
+
 int main() {
     char tmpl[] = "/tmp/b3launcher-test-XXXXXX";
     const fs::path tmp = mkdtemp(tmpl);
@@ -248,6 +321,8 @@ int main() {
     test_update();
     test_system();
     test_saves_and_paths(tmp);
+    test_shortcuts(tmp);
+    test_child_env();
     std::error_code ec;
     fs::remove_all(tmp, ec);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

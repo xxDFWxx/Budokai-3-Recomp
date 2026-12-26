@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 using b3::human_size;
 
 namespace {
-constexpr uint64_t kNeedBytes = 10ull * 1000 * 1000 * 1000;  // same as install.sh's NEED_GB (the Deck may raise it for Zig)
+constexpr uint64_t kNeedBytes = 12ull * 1000 * 1000 * 1000;  // same as install-engine.sh's NEED_MB
 constexpr float kMenuX = 64, kMenuW = 1152;
 
 template <class T>
@@ -26,6 +26,11 @@ bool ready(const std::future<T>& f) {
 int index_of(const std::vector<b3::Choice>& c, const std::string& v) {
     for (size_t i = 0; i < c.size(); i++) if (c[i].value == v) return static_cast<int>(i);
     return 0;
+}
+// What's still needed: an interrupted install has already used part of it (install-engine.sh counts the same way).
+uint64_t need_bytes() {
+    const uint64_t used = b3::folder_bytes(b3::work_dir()) + b3::folder_bytes(b3::game_dir() / "disc");
+    return used + 2000000000ull >= kNeedBytes ? 2000000000ull : kNeedBytes - used;
 }
 std::string on_off(bool b) { return b ? "On" : "Off"; }
 }  // namespace
@@ -116,12 +121,13 @@ void App::restart_self() {
 
 void App::debug_screen(const std::string& name) {
     b3::FoundIso a{"/home/deck/Downloads/Dragon Ball Z - Budokai 3 (USA) (Greatest Hits).iso", 2493000000ull, 2};
-    b3::FoundIso b{"/run/media/deck/SD_1.5_TB/isos/budokai3.iso", 2493000000ull, 1};
+    b3::FoundIso b{"/run/media/deck/SDCARD/budokai3.iso", 2493000000ull, 1};
     disc_.path = a.path;
     disc_.verdict = b3::DiscVerdict::OtherRegion;
     disc_.message = "This disc is SLES_517.71 (Europe). This release supports the USA Greatest Hits disc (SLUS-20998) only.";
     sys_.free_bytes = 412000000000ull;
-    sys_.problems = {"Not enough free space: 6.2 GB free, the build needs about 10.0 GB. Free 3.8 GB and try again."};
+    sys_.need_bytes = kNeedBytes;
+    sys_.problems = {"Not enough free space: 6.2 GB free, the build needs about 12.0 GB. Free 5.8 GB and try again."};
     pic_.widescreen = "16:10";
     pic_.upscale = 2;
     b3::ReleaseInfo r;
@@ -146,6 +152,12 @@ void App::debug_screen(const std::string& name) {
     else if (name == "done") go(Screen::Done);
     else if (name == "splash") go(Screen::Splash);
     else if (name == "steam") go(Screen::AddToSteam);
+    else if (name == "steam-reuse") {
+        steam_plan_.kind = b3::ShortcutPlan::Reuse;
+        steam_plan_.old_name = "Budokai 3 (recomp)";
+        steam_plan_.old_exe = "/home/deck/budokai3-recomp/game/run.sh";
+        go(Screen::AddToSteam);
+    }
     else if (name == "import") { go(Screen::Saves, 2); offer_alpha_import(true, nullptr); }
     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
@@ -262,8 +274,8 @@ void App::draw_welcome() {
     ui_.text_wrapped(
         "Setup turns your disc image into a game that runs natively on this machine. You'll need:\n"
         "  - a disc image (.iso) of the USA Greatest Hits release, made from your own disc\n"
-        "  - about 10 GB of free space\n"
-        "  - about an hour on a Steam Deck. Keep it plugged in; you can leave it running.\n\n"
+        "  - about 12 GB of free space\n"
+        "  - 60 to 90 minutes on a Steam Deck. Keep it plugged in; you can leave it running.\n\n"
         "Nothing from the game comes with this program, and it never downloads the game. Your disc image is only read, never changed.",
         kMenuX, 170, kMenuW, 28, col::text);
     std::vector<Ui::Item> items = {{"Continue"}, {"Quit"}};
@@ -382,7 +394,7 @@ void App::draw_checking() {
     if (!ready(check_)) return;
     disc_ = check_.get();
     if (disc_.verdict != b3::DiscVerdict::Supported) { go(Screen::DiscResult); return; }
-    sys_ = b3::check_system(b3::data_dir(), kNeedBytes);
+    sys_ = b3::check_system(b3::data_dir(), need_bytes());
     if (!sys_.ok) { go(Screen::SystemProblems); return; }
     go(Screen::PickShape, index_of(b3::widescreen_choices(), pic_.widescreen));
 }
@@ -407,7 +419,7 @@ void App::draw_system() {
     auto a = ui_.menu(items, &sel_, kMenuX, std::max(y + 30, 420.0f), 620, 150);
     if (a == Ui::Act::Activate) {
         if (sel_ == 0) {
-            sys_ = b3::check_system(b3::data_dir(), kNeedBytes);
+            sys_ = b3::check_system(b3::data_dir(), need_bytes());
             if (sys_.ok) go(Screen::PickShape, index_of(b3::widescreen_choices(), pic_.widescreen));
         } else go(Screen::FindDisc);
     } else if (ui_.in().back) go(Screen::FindDisc);
@@ -435,8 +447,8 @@ void App::draw_confirm() {
     ui_.header("Ready to build", "");
     std::string body = "Disc image: " + disc_.path.string() + "\n" +
                        "Picture: " + pic_.widescreen + ", " + std::to_string(pic_.upscale) + "x\n" +
-                       "Free space: " + human_size(sys_.free_bytes) + " (needs about " + human_size(kNeedBytes) + ")\n\n" +
-                       "This takes about an hour on a Steam Deck. Keep it plugged in. You can leave it running; if it's "
+                       "Free space: " + human_size(sys_.free_bytes) + " (needs about " + human_size(sys_.need_bytes) + ")\n\n" +
+                       "This takes 60 to 90 minutes on a Steam Deck. Keep it plugged in. You can leave it running; if it's "
                        "interrupted, it carries on from where it stopped next time.";
     ui_.text_wrapped(body, kMenuX, 170, kMenuW, 28, col::text);
     std::vector<Ui::Item> items = {{"Start building"}, {"Back"}};
@@ -455,7 +467,7 @@ void App::start_install(bool is_update) {
     install_is_update_ = is_update;
     std::error_code ec;
     fs::create_directories(b3::game_dir(), ec);
-    // The launcher asked the picture questions; install.sh keeps an existing settings.txt.
+    // The launcher asked the picture questions; the setup script keeps an existing settings.txt.
     b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
     // Saves first, every time the game is rebuilt over an existing install.
     if (b3::cards_have_data()) {
@@ -466,7 +478,7 @@ void App::start_install(bool is_update) {
         }
     }
     fs::path disc = is_update ? fs::path() : fs::path(cfg_.disc_path);
-    if (!disc.empty() && !fs::exists(disc, ec)) disc.clear();  // install.sh then uses the extracted game/disc
+    if (!disc.empty() && !fs::exists(disc, ec)) disc.clear();  // the setup script then uses the extracted game/disc
     std::string err;
     if (!run_.start(b3::program_dir(), disc, b3::game_dir(), cfg_.debug_mode, &err)) {
         message("Couldn't start the install", err, [this] { go(Screen::Welcome); });
@@ -484,7 +496,8 @@ void App::finish_install() {
         save_cfg();
         done_title_ = install_is_update_ ? "Updated to " + b3::program_version() : "Ready to play";
         auto next = [this] {
-            if (!install_is_update_ && !b3::started_from_steam()) go(Screen::AddToSteam);
+            steam_plan_ = b3::steam_plan();
+            if (!install_is_update_ && !b3::started_from_steam() && steam_plan_.kind != b3::ShortcutPlan::AlreadyThere) go(Screen::AddToSteam);
             else go(Screen::Done);
         };
         if (!install_is_update_ && !b3::cards_have_data()) offer_alpha_import(false, next);
@@ -553,17 +566,34 @@ void App::draw_failed() {
 }
 
 void App::draw_add_to_steam() {
-    ui_.header("Add to Steam?", "So you can start it from Game Mode");
-    ui_.text_wrapped(std::string("This adds \"") + b3::kSteamName + "\" to your Steam library as a non-Steam game.",
-                     kMenuX, 170, kMenuW, 28, col::text);
-    std::vector<Ui::Item> items = {{"Add to Steam"}, {"Skip"}};
-    auto a = ui_.menu(items, &sel_, kMenuX, 300, 620, 150);
+    const bool reuse = steam_plan_.kind == b3::ShortcutPlan::Reuse;
+    ui_.header(reuse ? "Update your Steam shortcut?" : "Add to Steam?", "So you can start it from Game Mode");
+    if (steam_job_.valid()) {
+        ui_.spinner(kW / 2.0f, 360, 34);
+        ui_.text_center(reuse ? "Closing Steam, changing the shortcut and opening Steam again..." : "Adding it to Steam...", kW / 2.0f, 420, 26, col::muted);
+        if (!ready(steam_job_)) return;
+        const std::string err = steam_job_.get();
+        if (err.empty()) message(reuse ? "Updated" : "Added", reuse ? "Your Steam shortcut now starts this version." : "It's in your Steam library (under Non-Steam).", [this] { go(Screen::Done); });
+        else message(reuse ? "Shortcut" : "Add it by hand", err, [this] { go(Screen::Done); });
+        return;
+    }
+    if (reuse)
+        ui_.text_wrapped("Your Steam library already has \"" + steam_plan_.old_name + "\", which starts:\n" + steam_plan_.old_exe +
+                             "\n\nIt can start this version instead, so you don't get two. Its artwork and settings stay, and the old "
+                             "version's folder isn't changed. Steam closes and opens again to do this.",
+                         kMenuX, 170, kMenuW, 28, col::text);
+    else
+        ui_.text_wrapped(std::string("This adds \"") + b3::kSteamName + "\" to your Steam library as a non-Steam game.",
+                         kMenuX, 170, kMenuW, 28, col::text);
+    std::vector<Ui::Item> items = {{reuse ? "Update the shortcut" : "Add to Steam"}, {"Skip"}};
+    auto a = ui_.menu(items, &sel_, kMenuX, reuse ? 460 : 300, 620, 150);
     if (a == Ui::Act::Activate) {
-        if (sel_ == 0) {
-            std::string err;
-            if (b3::add_to_steam(&err)) message("Added", "It's in your Steam library (under Non-Steam).", [this] { go(Screen::Done); });
-            else message("Add it by hand", err, [this] { go(Screen::Done); });
-        } else go(Screen::Done);
+        if (sel_ == 0)
+            steam_job_ = std::async(std::launch::async, [plan = steam_plan_] {
+                std::string err;
+                return b3::add_to_steam(plan, &err) ? std::string() : (err.empty() ? std::string("Something went wrong.") : err);
+            });
+        else go(Screen::Done);
     }
     ui_.prompts({{"A", "Select"}});
 }
@@ -678,7 +708,7 @@ void App::draw_settings() {
         if (sel_ == 5) {
             Dialog d;
             d.title = "Rebuild the game?";
-            d.body = "This runs the build again (up to an hour if everything has to be compiled). Your saves are backed up first.";
+            d.body = "This runs the build again (60 to 90 minutes if everything has to be compiled). Your saves are backed up first.";
             d.buttons = {"Rebuild", "Cancel"};
             d.on_choice = [this](int i) { if (i == 0) start_install(false); };
             dialog(std::move(d));
@@ -714,7 +744,7 @@ void App::draw_update_offer() {
     float y = 160;
     y += ui_.text_wrapped(rel_->notes.empty() ? "No notes for this version." : rel_->notes, kMenuX, y, kMenuW, 24, col::text, 9) + 16;
     ui_.text_wrapped("Download size " + human_size(rel_->archive_size) +
-                         ". Your saves are backed up first. Rebuilding afterwards takes a few minutes, or up to an hour if the "
+                         ". Your saves are backed up first. Rebuilding afterwards takes a few minutes, or 60 to 90 minutes if the "
                          "game code changed.",
                      kMenuX, y, kMenuW, 24, col::muted, 2);
     std::vector<Ui::Item> items = {{"Update now"}, {offer_from_splash_ ? "Not now (play)" : "Not now"}};

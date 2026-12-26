@@ -44,11 +44,43 @@ bool write_desktop_entry(std::string* err) {
     return true;
 }
 
-bool add_to_steam(std::string* err) {
+ShortcutPlan steam_plan() { return plan_shortcut(steam_dir(), kSteamName, launcher_exe()); }
+
+static bool steam_running() { return run_and_wait({"pgrep", "-x", "steam"}, nullptr, 5) == 0; }
+
+static bool start_steam() {
+    // Its own systemd unit, so Steam doesn't end with this program.
+    return run_and_wait({"systemd-run", "--user", "--collect", "--quiet", "steam", "-silent"}, nullptr, 10) == 0;
+}
+
+static bool reuse_shortcut(const ShortcutPlan& plan, std::string* err) {
+    if (in_game_mode()) {
+        if (err) *err = "Steam has to close for this, so do it in Desktop Mode: start this program there with Select held.";
+        return false;
+    }
+    const bool was_running = steam_running();
+    if (was_running) {
+        run_and_wait({"steam", "-shutdown"}, nullptr, 20);
+        for (int i = 0; i < 90 && steam_running(); i++) sleep(1);
+        if (steam_running()) {
+            if (err) *err = "Steam didn't close, so its list wasn't changed. Close Steam (Steam > Exit), then try again.";
+            return false;
+        }
+    }
+    const bool ok = apply_shortcut_plan(plan, kSteamName, launcher_exe(), program_dir().string() + "/", desktop_entry_path().string(), err);
+    if (was_running && !start_steam() && ok) {
+        if (err) *err = "The shortcut now starts this version. Steam didn't open again by itself: please open it.";
+        return false;
+    }
+    return ok;
+}
+
+bool add_to_steam(const ShortcutPlan& plan, std::string* err) {
+    if (plan.kind == ShortcutPlan::AlreadyThere) return true;
     if (!write_desktop_entry(err)) return false;
-    std::string out;
+    if (plan.kind == ShortcutPlan::Reuse) return reuse_shortcut(plan, err);
     // steamos-add-to-steam is part of SteamOS; it asks the running Steam to add the entry.
-    if (run_and_wait({"steamos-add-to-steam", desktop_entry_path().string()}, &out, 30) == 0) return true;
+    if (run_and_wait({"steamos-add-to-steam", desktop_entry_path().string()}, nullptr, 30) == 0) return true;
     if (err)
         *err = "Couldn't add it automatically. In Desktop Mode: open Steam, Games > Add a Non-Steam Game to My Library, "
                "tick \"" + std::string(kSteamName) + "\", then Add Selected Programs.";
@@ -116,20 +148,18 @@ bool uninstall(bool keep_saves, std::string* summary, std::string* err) {
     }
     fs::path backup;
     if (cards_have_data() && !backup_saves("uninstall", &backup, err)) return false;
-    std::vector<fs::path> remove = {game_dir(), logs_dir(), data / "downloads", data / "update-staging"};
-    const fs::path work = program_dir() / "work";
-    if (fs::exists(program_dir() / "install.sh", ec) && fs::exists(program_dir() / "VERSION", ec)) remove.push_back(work);
+    std::vector<fs::path> remove = {game_dir(), logs_dir(), data / "downloads", data / "update-staging", data / "work"};
     if (!keep_saves) remove.push_back(backups_dir());
     std::string done;
     for (const auto& p : remove) {
         if (!fs::exists(p, ec)) continue;
-        const bool ours = is_inside(p, data) || (p == work && is_inside(work, program_dir()));
-        if (!ours) continue;
+        if (!is_inside(p, data)) continue;
         fs::remove_all(p, ec);
         if (ec) { if (err) *err = "Couldn't remove " + p.string() + ": " + ec.message(); return false; }
         done += "  " + p.string() + "\n";
     }
-    fs::remove(desktop_entry_path(), ec);
+    // The alpha's menu entry has the same file name: remove it only if it's ours.
+    if (read_file(desktop_entry_path(), 1 << 16).value_or("").find(launcher_exe()) != std::string::npos) fs::remove(desktop_entry_path(), ec);
     fs::remove(data / "launcher.ini", ec);
     if (summary) {
         *summary = "Removed:\n" + done;

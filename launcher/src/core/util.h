@@ -25,16 +25,18 @@ std::string now_stamp();                            // "2026-12-24_1630" (local 
 std::string now_readable();                         // "2026-12-24 16:30"
 int64_t unix_now();
 
-// Folders. The program folder holds the launcher, install.sh, setup.sh and VERSION (replaced on update).
+// Folders. The program folder holds the launcher, install-engine.sh, setup.sh and VERSION (replaced on update).
 // The data folder holds everything the player makes and keeps: the built game, saves, settings, logs.
 fs::path home_dir();
 fs::path program_dir();                             // folder of this executable (B3_PROGRAM_DIR overrides)
 fs::path data_dir();                                // $XDG_DATA_HOME/budokai3-recomp (B3_DATA_DIR overrides)
 fs::path game_dir();                                // data_dir()/game  (B3_GAME_DIR overrides)
+fs::path work_dir();                                // data_dir()/work: build files (B3_WORK overrides)
 fs::path logs_dir();                                // data_dir()/logs
 fs::path backups_dir();                             // data_dir()/save-backups
 std::string program_version();                      // program_dir()/VERSION, or "dev"
 
 // True if 'p' is strictly inside 'root' (after making both absolute and normal). Used before every delete.
 bool is_inside(const fs::path& p, const fs::path& root);
+uint64_t folder_bytes(const fs::path& p);            // size of everything in it; 0 if it isn't there
 }  // namespace b3

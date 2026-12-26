@@ -1,0 +1,33 @@
+# Build tools and headers for install-engine.sh (plain SteamOS, no root), at fixed versions.
+# <what> <sha256> <bytes> <address>    Every download is checked against its sha256 before it is used.
+#   tool:<name>   a Python wheel (a zip file); unpacked into toolchain/<name>. Zig is the C++ compiler.
+#   headers       a SteamOS package; only its headers and libraries to link against are unpacked (into toolchain/sysroot).
+#                 The game itself uses the libraries installed on the system.
+tool:zig ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54 101083562 https://files.pythonhosted.org/packages/59/e3/2a34676370a11c36b7cd04ffb2439c1089c0530cf4b01408c77cf7f8d9c3/ziglang-0.17.1-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl
+tool:cmake 05f9049726eea26e73392069898c454035e0e27b81a0b17bbaab92250e38fe08 31224463 https://files.pythonhosted.org/packages/5c/ca/22ec0453672516eea31f2fc245505b7aef435e5b4b9d76a08b846fafc0c9/cmake-4.5.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+tool:ninja 65a24341b5ac09fcadcc37082660be40a94174e51a937fabf6e2cae26225fa2c 183365 https://files.pythonhosted.org/packages/6e/53/ebfed7b689c338dd8ebeec9c0730c8d56821292f14e2536e5f3ef1a05744/ninja-1.13.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+tool:pkgconf bd3ee4b5294a888d58462324cb83b7c0bc7150cc15b64b36aaf983e4b0ab90d5 79309 https://files.pythonhosted.org/packages/6c/eb/4a4fe6c178d4447f3a3189b5fb740a76dc7ef8846a57886270315f22f7ee/pkgconf-3.0.7.post0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+headers fcaa410420dea42779d02aa76f1cc95d8430bdc52071ac6219d33306899b8655 549771 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/freetype2-2.14.3-1-x86_64.pkg.tar.zst
+headers 54d7a4647f7289e2c5dc44f87e325d3c84af82b6277fcc292f9a80cdf31e2a69 265225 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libpng-1.6.58-2-x86_64.pkg.tar.zst
+headers d4cf0049137124c8a025eedfad267a3e8a02310c9efb9d1ae4a61aa1d02789fc 527400 https://steamdeck-packages.steamos.cloud/archlinux-mirror/core-3.9/os/x86_64/zstd-1.5.7-3-x86_64.pkg.tar.zst
+headers 633c2e95d7798d0ce7ee1b7fe970a22325f7f6d35b9f923bb61b223a80934437 333994 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libglvnd-1.7.0-3-x86_64.pkg.tar.zst
+headers 3d48ff40b744aa4503cd5638f620c2c39a12d27967d1db3ab46bf18ff4b2fd80 100356 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/xxhash-0.8.3-1-x86_64.pkg.tar.zst
+headers a80e7edd3ddd27c6fd8cd83d0bd98d46b3f0279b7ee01f5baeded0d6f26f8975 339664 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libwebp-1.6.0-2-x86_64.pkg.tar.zst
+headers 14e743e58bbab35665d3e59ea71bd411f81a01d995e0101442f5f4c82c9de0ab 615715 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libjpeg-turbo-3.2.0-2-x86_64.pkg.tar.zst
+headers 251f58e0a9bc2cd69b8e708f239914e48e3a91cd1822220806d273be873d026f 2099476 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libx11-1.8.13-1-x86_64.pkg.tar.zst
+headers 49d3a3596311477f8ad2e1735dae612013118802822f21ce22886f65103dd899 28139 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxrandr-1.5.5-1-x86_64.pkg.tar.zst
+headers 7a91e2e649d9b24946b2b8088c3d7f70fa0673a96d3bae80497f403e57fb7654 10229 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxinerama-1.1.6-1-x86_64.pkg.tar.zst
+headers 2a90267877c2f5ffe6c41a8ef91e6def3b7720de7b4b2628b329373ce20c1b99 33749 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxcursor-1.2.3-1-x86_64.pkg.tar.zst
+headers 5ac5541f58978a3a5fab08c24f03da43200a7e9b25098e3e6da7bad7a0892cf0 156017 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxi-1.8.3-1-x86_64.pkg.tar.zst
+headers f7bf3eed570618511fb53cc1bd32c2f1ee82e02662075436a59e6e50436f30de 249251 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/xorgproto-2025.1-1-any.pkg.tar.zst
+headers fed0389073d5b107074eaab48cefcc2716e607865142cde5b579c8ceeefea142 30065 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxrender-0.9.12-1-x86_64.pkg.tar.zst
+headers ac56905dc51bb652eca5f706fd7e7bb7ea81d4e057a236139fc769ce5ea10cf1 107586 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxext-1.3.7-1-x86_64.pkg.tar.zst
+headers d58ab2dbf326e36cf84792fe0dc12c34239ea04ac34159006a566103203db272 14237 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxfixes-6.0.2-1-x86_64.pkg.tar.zst
+headers 2b2e7ac64b1d56c08a227c10bcab179605f2773f31db0a8c89f49f4e5b2f1292 1019918 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxcb-1.17.0-1-x86_64.pkg.tar.zst
+headers 605c8b059c36792f4e0cc235acadf39d0762df6c7878825a1be01a00ae7ea21e 11633 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxau-1.0.12-1-x86_64.pkg.tar.zst
+headers 623c957c2fd4b427a0f5a531da44931f9f66521391ee0bd0e635479947036b65 27949 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/libxdmcp-1.1.5-2-x86_64.pkg.tar.zst
+headers 2d2f2b3966cebd6ec75abbbdb4709a1093849207ada6624cdfe36f38d0f5c811 540042 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/alsa-lib-1.2.16.1-1-x86_64.pkg.tar.zst
+headers 41cf0bb5df14e18f7fb868a97da3feb7c4127fba99bb332ad54b14322faac1b1 84690 https://steamdeck-packages.steamos.cloud/archlinux-mirror/core-3.9/os/x86_64/zlib-1:1.3.2-3-x86_64.pkg.tar.zst
+headers 8779003d659c441b952095c19907603a738c1366f25cc51be3fd139fa4e95748 59786 https://steamdeck-packages.steamos.cloud/archlinux-mirror/core-3.9/os/x86_64/bzip2-1.0.8-6-x86_64.pkg.tar.zst
+headers 30021bb36275c420422e787a91c79103aeca9b6c3d1c2efbc2c4ce3b24f09518 475635 https://steamdeck-packages.steamos.cloud/archlinux-mirror/holo-3.9/os/x86_64/brotli-1.2.1-1.1-x86_64.pkg.tar.zst
+headers e87c5d7e9d62581d968170167591e6f44d9a15432ac136be111061cfce154715 1315771 https://steamdeck-packages.steamos.cloud/archlinux-mirror/extra-3.9/os/x86_64/harfbuzz-14.2.1-1-x86_64.pkg.tar.zst

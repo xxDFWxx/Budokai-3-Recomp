@@ -13,7 +13,7 @@ std::vector<std::string> missing_flags(const std::string& cpuinfo) {
         if (starts_with(l, "flags")) { flags = " " + l.substr(l.find(':') + 1) + " "; break; }
     }
     std::vector<std::string> missing;
-    for (const char* f : {"avx2", "bmi2", "fma", "movbe"})  // x86-64-v3, same list as install.sh
+    for (const char* f : {"avx2", "bmi2", "fma", "movbe"})  // x86-64-v3, same list as install-engine.sh
         if (flags.find(std::string(" ") + f + " ") == std::string::npos) missing.push_back(f);
     return missing;
 }

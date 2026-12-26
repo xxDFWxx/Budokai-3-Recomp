@@ -5,12 +5,12 @@ One program that is both the installer and the start screen. Written in chat on 
 
 ## What works now (tested in the cloud workspace, not on a Deck yet)
 
-- **Core (`src/core/`)**, covered by `b3launcher_tests` (78 checks, clean under ASan/UBSan):
+- **Core (`src/core/`)**, covered by `b3launcher_tests` (78 checks in the cloud, clean under ASan/UBSan; 100 on the Deck):
   - ISO 9660 reader; finds `SLUS_209.98`, checks its SHA-256 against the Greatest Hits value (the same value as install.sh), and reads `SYSTEM.CNF` so a European/Japanese disc gets a clear message. It only reads the ISO.
   - Disc finder: `*.iso` over 1.5 GB in Downloads, Games, Desktop, Documents, Emulation, home, `/run/media/*` (SD cards), and the program folder and its parent. Names containing "budokai" come first, then the newest.
   - System checks: x86-64-v3 flags, free space, memory (the same limits as install.sh).
   - `settings.txt` read/write (keeps comments and other lines), and `launcher.ini`.
-  - Install runner: starts `install.sh` with `B3_ENGINE=1 B3_YES=1 B3_GAME_DIR=…`, reads its output without blocking, and works out the progress, the status line and a time estimate (from the compile rate, so resumed builds estimate correctly). Logs go to `logs/install-<stamp>.txt`. Stopping it kills the whole process group.
+  - Install runner: starts `install-engine.sh` with `B3_ENGINE=1 B3_YES=1 B3_DATA_DIR=… B3_GAME_DIR=… B3_WORK=…`, reads its output without blocking, and works out the progress, the status line and a time estimate (from the compile rate, so resumed builds estimate correctly). Logs go to `logs/install-<stamp>.txt`. Stopping it kills the whole process group.
   - Update check (notify only): the GitHub releases API through `curl`, skipping drafts and releases without a launcher archive (so the alpha releases are ignored); "Not now" snoozes that version for a day. Download only after "Update now", checked against the `.sha256` asset, then unpacked safely (one top folder, no `..`, no absolute paths) and copied file by file (each old file is removed first, so the running launcher isn't overwritten in place).
   - Saves: backups of `game/disc/mc0` and `mc1` into `save-backups/<stamp>-<reason>/`, checked byte for byte. Restore backs up the current cards first. Every delete is checked with `is_inside()`.
   - Alpha saves: finds alpha installs (`<folder>/game/.installed` with files in `game/disc/mc0` or `mc1`, up to 3 folders deep in home, Downloads, Desktop, Games, Documents and SD cards) and copies their cards in after checking them. It's offered after the first install when the new cards are empty, and in Saves → "Import saves from an older install". The old folder is only read; a "from-alpha" copy goes into the backups too.
@@ -27,7 +27,7 @@ One program that is both the installer and the start screen. Written in chat on 
 - **An interrupted install** (`install_in_progress=1` in launcher.ini) → "Finish setting up?" → Resume (install.sh skips finished stages).
 - **Program files newer than the built game** (VERSION ≠ `.installed` version) → the start screen offers "Finish updating" (rebuild).
 
-## Engine protocol (install.sh, `B3_ENGINE=1`)
+## Engine protocol (install-engine.sh and install.sh, `B3_ENGINE=1`)
 
 install.sh now also prints these lines (added on this branch; the normal output is unchanged):
 
@@ -40,24 +40,19 @@ install.sh now also prints these lines (added on this branch; the normal output 
 
 With `B3_ENGINE=1`, step 7 doesn't write the menu entry (the launcher does). Tested against the real install.sh with a fake ISO: STEP 1–3, then ERROR and HINT, exit 1. The launcher also understands the plain output (`[n/7]` steps, setup.sh's `=== 4/6 … ===` stages, ninja's `[done/total]`, and `ERROR:` / `  -> ` lines), so the Deck's newer install.sh only needs to keep those shapes.
 
-## For the Deck: what's left
+## Integration on the Deck (round 43, 2026-12-26)
 
-1. **Zig, no container:** install.sh still requires Ubuntu 24.04 and apt. Switch it (or a new `install-engine.sh` the launcher calls) to the bundled Zig toolchain on plain SteamOS, as proven on 2026-12-24. Keep the `@@B3` lines. Raise `kNeedBytes` in `src/ui/app.cpp` if the Zig build needs more than 10 GB (work/zigtest was 7.1 GB).
-2. **Where things live:** the build's `work/` folder is still in the program folder (install.sh's `$PKG/work`). Consider moving it to the data folder, so updates and deletes of the program folder can't touch it. Uninstall already removes `program/work` (only if install.sh and VERSION are next to it).
-3. **Build the launcher with Zig** for glibc 2.34 (`-DB3L_RAYLIB_DIR` to a local raylib 5.5 checkout, or let CMake fetch it) and put `budokai3-launcher` in the release archive's top folder, next to install.sh and VERSION (apply_update checks for all three).
-4. **Release archive layout:** `budokai3-recomp-<tag>.tar.xz` with one top folder, plus `budokai3-recomp-<tag>.tar.xz.sha256`. xxDFWxx uploads both by hand (decided).
-5. **Game Mode checks** (things only real hardware shows):
-   - the window fills the screen; text is readable at Deck size;
-   - the Steam virtual pad works: A, B, X, the D-pad and the stick (raylib's mapping for the Xbox-style pad), and holding Select (`GAMEPAD_BUTTON_MIDDLE_LEFT`) on the splash. Remember today's phantom Start press: check for stray presses here too;
-   - the hand-over to the game: the launcher closes its window and execs run.sh; gamescope should switch focus to the game window;
-   - `steamos-add-to-steam` with the `.desktop` file: check the shortcut gets the name "Budokai 3 (Recomp)" (if Steam names it after the file, switch to a `budokai3-recomp` wrapper script named after the game);
-   - fonts: `fc-match` picks the system sans font; the fallback list has SteamOS's Noto and DejaVu paths;
-   - sleep during the install: check that systemd-inhibit blocks it in Game Mode (Steam may suspend on its own);
-   - the alpha save import with a real alpha-1 folder.
-6. **Shader warm-up** (design step 5) isn't in the launcher yet: add it as a last install step (a hidden, muted 60 s run), or as `@@B3 STEP` lines from install.sh.
-7. **docs/INSTALL-STEAMDECK.md** is rewritten for Beta 1 on this branch. Check its facts on the Deck: the archive name, "about 15 GB", "60–90 minutes", and that double-clicking `budokai3-launcher` in Dolphin starts it (the executable bit must survive the archive).
-8. **README.md and docs/RELEASING.md** are rewritten for Beta 1 on this branch (players' front page; the hand-upload steps for xxDFWxx). Check every fact in README.md against what Beta 1 actually ships before the merge.
-9. **Not done:** cleaning up old downloads after a failed apply; a rollback if `apply_update` fails halfway (it reports which file failed; running the update again fixes it).
+- **`install-engine.sh`** is what the launcher runs: plain SteamOS, no container, no root. Same steps and `@@B3` lines as install.sh (which stays as the alpha's container path); step 7 is the shader warm-up. `setup.sh` does the build in both cases; `B3_TOOLCHAIN` switches it to the pinned tools.
+- **Tools** (`toolchain/`): `downloads.txt` pins Zig 0.17.1, cmake, ninja, pkgconf and 24 SteamOS header packages by address and sha256; `get-tools.sh` downloads, checks and unpacks them (about 145 MB); `zcc` is the compiler wrapper.
+- **Where things live:** everything the player makes is in the data folder (`game/`, `work/`, `save-backups/`, `logs/`). The program folder only holds what was downloaded.
+- **Steam shortcut:** `core/shortcuts.*` reads Steam's list first. An entry with our name in any upper/lower case (the alpha's was "Budokai 3 (recomp)") is changed to start this launcher instead of adding a second one: Steam is closed, `shortcuts.vdf` is backed up beside itself, only that entry's name, program, start folder and menu-entry path change, and Steam is opened again. Already there: nothing happens. Desktop Mode only.
+- **Shader warm-up:** `PS2X_WARMUP=<seconds>` in the runtime: hidden window, no sound, ends by itself. It never fails the install.
+- **Space:** 12 GB for a first install, less when resuming (what is already there is counted).
+- **The shipped launcher** is built by `launcher/build-release.sh` (Zig, glibc 2.34, stripped, runs the tests).
+
+Still needs real hardware in Game Mode: window fill, Steam's virtual pad (A, B, X, D-pad, stick, holding Select on the splash, stray presses), the hand-over to the game, sleep during a build, and the shortcut change with the real Steam.
+
+Not done: cleaning up old downloads after a failed apply; a rollback if `apply_update` fails halfway (it reports which file failed; running the update again fixes it).
 
 ## Build and test
 

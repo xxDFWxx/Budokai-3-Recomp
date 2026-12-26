@@ -1,11 +1,11 @@
 #!/bin/bash
-# Budokai 3 recomp: game launcher (alpha).
+# Budokai 3 recomp: starts the game.
 # Runs the recompiled game against the disc files in ./disc and saves the output to budokai3-log.txt
 # (capped at 20 MB so a stuck loop can't fill the drive). Picture settings: settings.txt in this folder.
 # For a bug report, start it once with  B3_DEBUG=1 ./run.sh  and attach budokai3-log.txt (see below).
 cd "$(dirname "$0")" || exit 1
 DIR="$(pwd)"
-BUILD_VERSION="alpha, release-style build (x86-64-v3, no PGO)"
+BUILD_VERSION="release-style build (x86-64-v3, no PGO)"
 PKG_VERSION="$(sed -n 's/^version=//p' "$DIR/.installed" 2>/dev/null)"
 [ -n "$PKG_VERSION" ] && BUILD_VERSION="$BUILD_VERSION, package $PKG_VERSION"
 ELF="$DIR/disc/SLUS_209.98"
@@ -25,7 +25,7 @@ echo "== build: $BUILD_VERSION, program size $(stat -c %s "$DIR/ps2EntryRunner")
 echo "== renderer: $RENDERER"
 echo "== glibc on this machine: $(ldd --version | head -1)"
 if [ ! -f "$ELF" ]; then
-    echo "Can't find $ELF - run install.sh again, it extracts your ISO into the 'disc' folder."
+    echo "Can't find $ELF - run the setup again (it extracts your ISO into the 'disc' folder)."
     exit 1
 fi
 if [ ! -d "$DIR/disc/MODULES" ]; then

@@ -29,6 +29,9 @@ bool Process::start(const std::vector<std::string>& argv, const std::map<std::st
         const char* eq = std::strchr(*e, '=');
         if (eq) merged[std::string(*e, static_cast<size_t>(eq - *e))] = eq + 1;
     }
+    // Steam sets these for what it starts (overlay, its own libraries); curl, tar and the compiler must not get them.
+    merged.erase("LD_PRELOAD");
+    merged.erase("LD_LIBRARY_PATH");
     for (const auto& [k, v] : env) merged[k] = v;
     std::vector<std::string> env_strs;
     for (const auto& [k, v] : merged) env_strs.push_back(k + "=" + v);

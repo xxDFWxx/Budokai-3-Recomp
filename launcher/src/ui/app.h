@@ -9,6 +9,7 @@
 #include "core/config.h"
 #include "core/disc.h"
 #include "core/engine.h"
+#include "core/shortcuts.h"
 #include "core/system.h"
 #include "core/update.h"
 #include "ui.h"
@@ -108,6 +109,8 @@ private:
     b3::InstallRun run_;
     bool install_is_update_ = false;
     std::string done_title_;
+    b3::ShortcutPlan steam_plan_;
+    std::future<std::string> steam_job_;  // "" = done, else what went wrong
 
     // updates
     b3::UpdateCheck upd_;

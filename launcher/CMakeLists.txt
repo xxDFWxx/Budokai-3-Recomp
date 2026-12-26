@@ -13,7 +13,7 @@ option(B3L_BUILD_TESTS "Build the core tests" ON)
 add_library(b3core STATIC
     src/core/util.cpp src/core/sha256.cpp src/core/disc.cpp src/core/system.cpp src/core/config.cpp
     src/core/proc.cpp src/core/engine.cpp src/core/json.cpp src/core/update.cpp src/core/saves.cpp
-    src/core/steam.cpp)
+    src/core/steam.cpp src/core/shortcuts.cpp)
 target_include_directories(b3core PUBLIC src)
 target_compile_options(b3core PRIVATE -Wall -Wextra)
 

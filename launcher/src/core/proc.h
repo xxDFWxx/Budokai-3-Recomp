@@ -1,4 +1,4 @@
-// Child processes without blocking the screen: install.sh, curl, tar.
+// Child processes without blocking the screen: install-engine.sh, curl, tar.
 #pragma once
 #include <sys/types.h>
 

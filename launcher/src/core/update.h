@@ -78,7 +78,7 @@ private:
 std::string checksum_from_text(const std::string& text);
 // Archive entries must all sit in one top folder, with no absolute paths and no "..".
 bool archive_paths_safe(const std::vector<std::string>& entries, std::string* top);
-// Unpacks into a staging folder, checks it holds a launcher, install.sh and VERSION, then replaces the program
+// Unpacks into a staging folder, checks it holds a launcher, install-engine.sh, setup.sh and VERSION, then replaces the program
 // files one by one (removing each old file first, so the running launcher isn't overwritten in place).
 // Files not in the archive (work/, backups/) are left alone.
 bool apply_update(const fs::path& archive, const fs::path& program_dir, std::string* err);

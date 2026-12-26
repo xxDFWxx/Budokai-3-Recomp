@@ -1,6 +1,6 @@
-// Runs install.sh (the tested install steps) and turns its output into a progress screen.
+// Runs install-engine.sh (the tested install steps) and turns its output into a progress screen.
 //
-// install.sh prints machine-readable lines when B3_ENGINE=1 (see launcher/README.md):
+// install-engine.sh prints machine-readable lines when B3_ENGINE=1 (see launcher/README.md):
 //   @@B3 STEP <n> <total> <text>     a numbered install step starts
 //   @@B3 ERROR <text>                what went wrong (then HINT lines, then the script exits non-zero)
 //   @@B3 HINT <text>                 what the player can do about it
@@ -26,7 +26,7 @@ struct InstallProgress {
     std::string stage_text;         // "generate C++ from SLUS_209.98"
     int ninja_done = 0, ninja_total = 0;
     bool done = false;
-    bool saw_protocol = false;      // install.sh speaks @@B3: ignore the fallback step lines
+    bool saw_protocol = false;      // install-engine.sh speaks @@B3: ignore the fallback step lines
     std::string error;
     std::vector<std::string> hints;
     std::deque<std::string> recent; // last lines, for the error screen
@@ -41,7 +41,7 @@ std::string install_status_line(const InstallProgress& s);
 
 class InstallRun {
 public:
-    // Starts install.sh from the program folder. 'disc' = the ISO (or extracted folder) to build from.
+    // Starts install-engine.sh from the program folder. 'disc' = the ISO (or extracted folder) to build from.
     bool start(const std::filesystem::path& program_dir, const std::filesystem::path& disc,
                const std::filesystem::path& game_dir, bool debug, std::string* err);
     void update();                  // call every frame

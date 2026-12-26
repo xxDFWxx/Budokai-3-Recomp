@@ -16,7 +16,7 @@ struct SystemCheck {
     std::vector<std::string> problems;  // one line each, for the player
 };
 
-// need_bytes: free space the build needs on the drive holding 'dir' (install.sh: about 10 GB).
+// need_bytes: free space the build needs on the drive holding 'dir' (install-engine.sh: about 12 GB for a first install).
 SystemCheck check_system(const std::filesystem::path& dir, uint64_t need_bytes);
 // For tests: the parts that read /proc.
 std::vector<std::string> missing_flags(const std::string& cpuinfo);

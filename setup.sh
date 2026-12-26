@@ -10,6 +10,9 @@
 #   B3_ELF   path to SLUS_209.98   (default: $B3_TEST/disc/SLUS_209.98)
 #   B3_TEST  the folder run.sh lives in (default: game/ next to this script; a developer's setup.local, not shipped, may set another)
 #   JOBS     parallel compile jobs  (default: 4; each job can use ~1-1.5 GB RAM)
+#   B3_WORK  the build folder       (default: work/ next to this script)
+#   B3_TOOLCHAIN=<folder>  build with the pinned tools from toolchain/ (Zig; no apt, no sudo, plain SteamOS); install-engine.sh
+#            sets it. Unset = Ubuntu 24.04 packages and clang, as in the alpha.
 #   B3_PORTABLE=1   release-style build: x86-64-v3 instead of the Deck's CPU, no PGO (default 0)
 #   B3_PGO_PROFILE  compiler training profile (default: work/pgo/b3.profdata). Derived from the game: PRIVATE, stays on
 #            this machine, never in a repo or patch. Missing or unusable = normal build (znver2 without PGO).
@@ -19,7 +22,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$HERE/setup.local" ] && . "$HERE/setup.local"   # developer defaults (not in the player package)
 B3_TEST="${B3_TEST:-$HERE/game}"
 ELF="${B3_ELF:-$B3_TEST/disc/SLUS_209.98}"
-WORK="$HERE/work"
+WORK="${B3_WORK:-$HERE/work}"
 SRC="$WORK/PS2Recomp"
 UPSTREAM_URL=https://github.com/ran-j/PS2Recomp
 UPSTREAM_COMMIT=a25c97a4284aab547cbf6f50758238c8cf4ac827
@@ -32,12 +35,27 @@ JOBS="${JOBS:-4}"
 PCSX2_URL=https://github.com/PCSX2/pcsx2.git
 PCSX2_COMMIT=d6579d876b7f88ef1065ea0bdf91668cf36b827b
 PCSX2_SRC="$WORK/pcsx2-gs"
+RAYLIB_COMMIT=c1ab645ca298a2801097931d1079b10ff7eb9df8   # tag 5.5, the version PS2Recomp asks for
 PGO_PROFILE="${B3_PGO_PROFILE:-$WORK/pgo/b3.profdata}"
 ONLY="${1:-all}"
+
+TOOLCHAIN="${B3_TOOLCHAIN:-}"
+CC_NAME=clang; CXX_NAME=clang++; TOOLS_CMAKE=(); LINK_CMAKE=(-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld)
+if [ -n "$TOOLCHAIN" ]; then
+    export PATH="$TOOLCHAIN/bin:$PATH" CC="$TOOLCHAIN/bin/zcc" CXX="$TOOLCHAIN/bin/zc++"
+    export PKG_CONFIG="$TOOLCHAIN/bin/pkgconf" PKG_CONFIG_SYSROOT_DIR="$TOOLCHAIN/sysroot"
+    export PKG_CONFIG_PATH="$TOOLCHAIN/sysroot/usr/lib/pkgconfig:$TOOLCHAIN/sysroot/usr/share/pkgconfig"
+    export PKG_CONFIG_LIBDIR="$TOOLCHAIN/sysroot/usr/lib/pkgconfig" CMAKE_PREFIX_PATH="$TOOLCHAIN/sysroot/usr"
+    export ZIG_GLOBAL_CACHE_DIR="$WORK/zig-cache" ZIG_LOCAL_CACHE_DIR="$WORK/zig-cache"
+    CC_NAME="$CC"; CXX_NAME="$CXX"
+    TOOLS_CMAKE=(-DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX")
+    LINK_CMAKE=(-DCMAKE_SKIP_BUILD_RPATH=ON)   # the game must use the system's libraries, never the ones it was linked against
+fi
 
 stage() { echo; echo "=== $* ==="; }
 
 packages() {
+    if [ -n "$TOOLCHAIN" ]; then stage "1/6 build tools (fixed versions, no root)"; "$HERE/toolchain/get-tools.sh" "$TOOLCHAIN"; return; fi
     stage "1/6 build tools (apt)"
     local need=(clang lld cmake ninja-build g++ python3 git pkg-config \
                 libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev libasound2-dev \
@@ -125,7 +143,7 @@ recompiler() {
         (cd "$WORK/PS2Recomp-tools" && git -c advice.detachedHead=false checkout -q "$UPSTREAM_COMMIT")
     fi
     (cd "$WORK/PS2Recomp-tools" && git checkout -q -- ps2xRecomp && git apply "$HERE/patches/recompiler-changes.diff")
-    cmake -S "$WORK/PS2Recomp-tools" -B "$WORK/tools-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    cmake -S "$WORK/PS2Recomp-tools" -B "$WORK/tools-build" -G Ninja -DCMAKE_BUILD_TYPE=Release "${TOOLS_CMAKE[@]}" \
         -DPS2X_BUILD_ANALYZER=ON -DPS2X_BUILD_RECOMP=ON -DPS2X_BUILD_RUNTIME=OFF \
         -DPS2X_BUILD_STUDIO=OFF -DPS2X_BUILD_TEST=OFF
     ninja -C "$WORK/tools-build" -j"$JOBS" ps2_recomp
@@ -164,14 +182,30 @@ install_generated() {
     local runner="$SRC/ps2xRuntime/src/runner" inc="$SRC/ps2xRuntime/include"
     # Copy only files whose content changed, so unchanged files keep their timestamps and ninja
     # rebuilds as little as possible. Touching any header in include/ forces a full rebuild.
-    local copied=0
-    for f in "$WORK/generated"/*.cpp; do
-        local dst="$runner/$(basename "$f")"
-        if ! cmp -s "$f" "$dst"; then cp "$f" "$dst"; copied=$((copied + 1)); fi
-    done
-    for h in ps2_recompiled_functions.h ps2_recompiled_stubs.h; do
-        if ! cmp -s "$WORK/generated/$h" "$inc/$h"; then cp "$WORK/generated/$h" "$inc/$h"; copied=$((copied + 1)); fi
-    done
+    # (one Python step: comparing ~48,800 files with one cmp + cp each took minutes)
+    local copied
+    copied=$(python3 -I - "$WORK/generated" "$runner" "$inc" <<'PY'
+import os, shutil, sys
+gen, runner, inc = sys.argv[1:]
+heads = ("ps2_recompiled_functions.h", "ps2_recompiled_stubs.h")
+n = 0
+for name in sorted(os.listdir(gen)):
+    if not (name.endswith(".cpp") or name in heads):
+        continue
+    src, dst = os.path.join(gen, name), os.path.join(inc if name in heads else runner, name)
+    with open(src, "rb") as f:
+        data = f.read()
+    try:
+        with open(dst, "rb") as f:
+            same = f.read() == data
+    except FileNotFoundError:
+        same = False
+    if not same:
+        shutil.copyfile(src, dst)
+        n += 1
+print(n)
+PY
+    )
     # Remove function files the recompiler no longer writes (only names it makes itself: <function>_0x<address>.cpp).
     local stale=0 name
     for f in "$runner"/*_0x*.cpp; do
@@ -221,14 +255,28 @@ runtime_flags() {
     fi
 }
 
+raylib_source() {
+    # With the pinned tools: only raylib's 5.5 snapshot (about 15 MB). CMake would fetch its whole history (413 MB).
+    [ -n "$TOOLCHAIN" ] || return 0
+    local dir="$WORK/raylib-5.5"
+    if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" != "$RAYLIB_COMMIT" ]; then
+        echo "downloading raylib 5.5"
+        rm -rf "${dir:?}"
+        git -c advice.detachedHead=false clone --quiet --depth 1 --branch 5.5 https://github.com/raysan5/raylib.git "$dir"
+        [ "$(git -C "$dir" rev-parse HEAD)" = "$RAYLIB_COMMIT" ] || { echo "raylib 5.5 is not the expected version"; rm -rf "${dir:?}"; exit 1; }
+    fi
+    LINK_CMAKE+=(-DFETCHCONTENT_SOURCE_DIR_RAYLIB="$dir")
+}
+
 build() {
     vu1_aot
     stage "6/6 build the game (ps2EntryRunner)"
     runtime_flags
+    raylib_source
     cmake -S "$SRC" -B "$SRC/out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_C_COMPILER="$CC_NAME" -DCMAKE_CXX_COMPILER="$CXX_NAME" \
         -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" \
-        -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+        "${LINK_CMAKE[@]}" \
         -DPS2X_BUILD_ANALYZER=OFF -DPS2X_BUILD_RECOMP=OFF -DPS2X_BUILD_RUNTIME=ON \
         -DPS2X_BUILD_STUDIO=OFF -DPS2X_BUILD_TEST=OFF \
         -DPS2X_ENABLE_FFMPEG=OFF -DPS2X_ENABLE_LTO=OFF -DPS2X_ENABLE_DEBUG_UI=OFF \
@@ -242,13 +290,15 @@ build() {
     # (the last cloud-built version) is kept and never overwritten by later builds.
     local f
     for f in ps2EntryRunner run.sh; do
+        [ -n "$TOOLCHAIN" ] && break   # player installs: no second 0.5 GB copy
         if [ -f "$B3_TEST/$f" ] && [ ! -f "$B3_TEST/$f.backup" ]; then
             cp -p "$B3_TEST/$f" "$B3_TEST/$f.backup"
             echo "backed up: $B3_TEST/$f.backup"
         fi
     done
-    cp "$bin" "$B3_TEST/ps2EntryRunner"
-    strip --strip-unneeded "$B3_TEST/ps2EntryRunner"
+    cp "$bin" "$B3_TEST/ps2EntryRunner.new"
+    if command -v strip >/dev/null; then strip --strip-unneeded "$B3_TEST/ps2EntryRunner.new"; else echo "no strip here: keeping the debug names"; fi
+    mv -f "$B3_TEST/ps2EntryRunner.new" "$B3_TEST/ps2EntryRunner"
     echo "installed: $B3_TEST/ps2EntryRunner ($(stat -c %s "$B3_TEST/ps2EntryRunner") bytes)"
     # Shaders for the GPU renderer (PS2X_GS=pcsx2): PCSX2's GPL-3.0+ resources, read at run time.
     mkdir -p "$B3_TEST/pcsx2-resources"

@@ -244,7 +244,7 @@ bool apply_update(const fs::path& archive, const fs::path& program_dir, std::str
     if (run_and_wait({"tar", "-xf", archive.string(), "-C", staging.string()}, nullptr, 900) != 0)
         return fail("Unpacking the update failed. Is the drive full?");
     const fs::path src = staging / top;
-    for (const char* need : {"install.sh", "VERSION", "budokai3-launcher"})
+    for (const char* need : {"install-engine.sh", "setup.sh", "VERSION", "budokai3-launcher"})
         if (!fs::exists(src / need)) return fail(std::string("The update archive has no ") + need + "; it wasn't used.");
     // Replace file by file. Removing first gives the new file a new inode, so the running launcher keeps its old one.
     for (auto it = fs::recursive_directory_iterator(src, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {

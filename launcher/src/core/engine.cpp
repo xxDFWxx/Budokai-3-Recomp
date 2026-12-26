@@ -20,7 +20,7 @@ constexpr double kBuildShare = 0.95;                          // step 5
 
 std::string human_stage(const std::string& id, const std::string& raw) {
     if (id == "0/6") return "Checking the game program";
-    if (id == "1/6") return "Checking build tools";
+    if (id == "1/6") return "Getting the build tools";
     if (id == "2/6") return "Downloading PS2Recomp";
     if (id == "2b/6") return "Downloading PCSX2's graphics renderer";
     if (id == "3/6") return "Building the translator";
@@ -136,9 +136,9 @@ std::string install_status_line(const InstallProgress& s) {
 
 bool InstallRun::start(const std::filesystem::path& program_dir, const std::filesystem::path& disc,
                        const std::filesystem::path& game_dir, bool debug, std::string* err) {
-    const auto script = program_dir / "install.sh";
+    const auto script = program_dir / "install-engine.sh";
     if (!std::filesystem::exists(script)) {
-        if (err) *err = "install.sh is missing from " + program_dir.string() + ". Unpack the whole download again.";
+        if (err) *err = "install-engine.sh is missing from " + program_dir.string() + ". Unpack the whole download again.";
         return false;
     }
     std::error_code ec;
@@ -149,7 +149,9 @@ bool InstallRun::start(const std::filesystem::path& program_dir, const std::file
     std::map<std::string, std::string> env = {
         {"B3_ENGINE", "1"},       // machine-readable progress lines
         {"B3_YES", "1"},          // no questions: the launcher asked them already
+        {"B3_DATA_DIR", data_dir().string()},   // logs/ and work/ (the build files) live there, not in the program folder
         {"B3_GAME_DIR", game_dir.string()},
+        {"B3_WORK", work_dir().string()},
     };
     if (debug) env["B3_DEBUG"] = "1";
     std::vector<std::string> argv;
@@ -163,7 +165,7 @@ bool InstallRun::start(const std::filesystem::path& program_dir, const std::file
     argv.insert(argv.end(), {"/bin/bash", script.string()});
     if (!disc.empty()) argv.push_back(disc.string());
     if (!proc_.start(argv, env, program_dir.string())) {
-        if (err) *err = "couldn't start install.sh";
+        if (err) *err = "couldn't start install-engine.sh";
         return false;
     }
     t0_ = std::chrono::steady_clock::now();
@@ -171,7 +173,7 @@ bool InstallRun::start(const std::filesystem::path& program_dir, const std::file
     finished_ = cancelled_ = false;
     exit_code_ = -1;
     compile_done0_ = -1;
-    log_ << "# launcher: started install.sh " << (disc.empty() ? "" : disc.string()) << " at " << now_readable() << "\n";
+    log_ << "# launcher: started install-engine.sh " << (disc.empty() ? "" : disc.string()) << " at " << now_readable() << "\n";
     return true;
 }
 
@@ -193,7 +195,7 @@ void InstallRun::update() {
         exit_code_ = proc_.exit_code();
         running_ = false;
         finished_ = true;
-        log_ << "# launcher: install.sh exited with " << exit_code_ << (cancelled_ ? " (cancelled)" : "") << "\n";
+        log_ << "# launcher: install-engine.sh exited with " << exit_code_ << (cancelled_ ? " (cancelled)" : "") << "\n";
         log_.flush();
         if (exit_code_ != 0 && progress_.error.empty())
             progress_.error = cancelled_ ? "Stopped. Finished parts are kept; Resume carries on from there."

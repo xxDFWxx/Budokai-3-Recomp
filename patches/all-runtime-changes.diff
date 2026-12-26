@@ -4118,7 +4118,7 @@ index 8590f14..d3a9013 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..b7a2877 100644
+index e60e0ba..d74a191 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -28,8 +28,29 @@
@@ -4321,9 +4321,30 @@ index e60e0ba..b7a2877 100644
      resetIop();
      m_vu0.reset();
      m_vu1.reset();
-@@ -817,6 +920,28 @@ bool PS2Runtime::initialize(const char *title)
+@@ -797,6 +900,16 @@ bool PS2Runtime::syncCoreSubsystems()
+     return true;
+ }
+ 
++namespace
++{
++    // PS2X_WARMUP=<seconds>: a hidden, muted run that ends after that time (0 or unset = a normal run). Only the installer sets it.
++    double ps2WarmupSeconds()
++    {
++        static const double s = [] { const char *v = std::getenv("PS2X_WARMUP"); return v ? std::atof(v) : 0.0; }();
++        return s;
++    }
++}
++
+ bool PS2Runtime::initialize(const char *title)
+ {
+     try
+@@ -815,9 +928,34 @@ bool PS2Runtime::initialize(const char *title)
+ #if defined(PLATFORM_VITA)
+         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
-         SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+-        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
++        // Warm-up run (round 43, last install step): hidden window, no sound, stops by itself; fills the shader cache.
++        SetConfigFlags(FLAG_WINDOW_RESIZABLE | (ps2WarmupSeconds() > 0.0 ? FLAG_WINDOW_HIDDEN : 0));
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
 +        // Escape is mapped to Circle on the virtual pad; stop raylib treating it as "quit".
 +        SetExitKey(KEY_NULL);
@@ -4348,9 +4369,12 @@ index e60e0ba..b7a2877 100644
 +            }
 +        }
          InitAudioDevice();
++        if (ps2WarmupSeconds() > 0.0)
++            SetMasterVolume(0.0f);
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
  #endif
-@@ -1006,6 +1131,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+         SetTargetFPS(60);
+@@ -1006,6 +1144,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          if (!scratch)
          {
              maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
@@ -4362,7 +4386,7 @@ index e60e0ba..b7a2877 100644
          }
  
          if (ph.flags & 0x1u) // PF_X
-@@ -1431,6 +1561,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1431,6 +1574,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -4511,7 +4535,7 @@ index e60e0ba..b7a2877 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1447,6 +1719,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1447,6 +1732,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -4519,7 +4543,7 @@ index e60e0ba..b7a2877 100644
          return false;
      }
  
-@@ -1485,7 +1758,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,7 +1771,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -4532,7 +4556,7 @@ index e60e0ba..b7a2877 100644
  
      if (isStopRequested() || ctx->pc == 0u)
      {
-@@ -1494,6 +1772,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1494,6 +1785,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (ctx->pc == entryPc)
      {
@@ -4555,7 +4579,7 @@ index e60e0ba..b7a2877 100644
          ctx->pc = fallthroughPc;
      }
  
-@@ -2117,10 +2411,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2117,10 +2424,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
          return;
      }
      m_asyncCallbackStackTop = base & ~(kGuestHeapDefaultAlignment - 1u);
@@ -4599,7 +4623,7 @@ index e60e0ba..b7a2877 100644
      try
      {
          return m_memory.read8(vaddr);
-@@ -2134,6 +2461,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2134,6 +2474,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -4612,7 +4636,7 @@ index e60e0ba..b7a2877 100644
      try
      {
          return m_memory.read16(vaddr);
-@@ -2145,10 +2478,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2145,10 +2491,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
      }
  }
  
@@ -4706,7 +4730,7 @@ index e60e0ba..b7a2877 100644
          return m_memory.read32(vaddr);
      }
      catch (const std::exception &)
-@@ -2160,6 +2576,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2160,6 +2589,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -4719,7 +4743,7 @@ index e60e0ba..b7a2877 100644
      try
      {
          return m_memory.read64(vaddr);
-@@ -2173,6 +2595,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2173,6 +2608,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -4732,7 +4756,7 @@ index e60e0ba..b7a2877 100644
      try
      {
          return m_memory.read128(vaddr);
-@@ -2186,6 +2614,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2186,6 +2627,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
  {
@@ -4744,7 +4768,7 @@ index e60e0ba..b7a2877 100644
      ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
      try
      {
-@@ -2199,6 +2632,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
+@@ -2199,6 +2645,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
  
  void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
  {
@@ -4756,7 +4780,7 @@ index e60e0ba..b7a2877 100644
      ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
      try
      {
-@@ -2210,9 +2648,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2210,9 +2661,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
      }
  }
  
@@ -4778,7 +4802,7 @@ index e60e0ba..b7a2877 100644
      try
      {
          m_memory.write32(vaddr, value);
-@@ -2226,7 +2676,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2226,7 +2689,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
  {
@@ -4796,7 +4820,7 @@ index e60e0ba..b7a2877 100644
      try
      {
          m_memory.write64(vaddr, value);
-@@ -2239,6 +2699,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2239,6 +2712,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
  {
@@ -4808,7 +4832,7 @@ index e60e0ba..b7a2877 100644
      alignas(16) uint64_t _parts[2];
      _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
      ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
-@@ -2317,7 +2782,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2795,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -4822,7 +4846,7 @@ index e60e0ba..b7a2877 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2445,8 +2915,47 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2445,8 +2928,47 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -4870,7 +4894,7 @@ index e60e0ba..b7a2877 100644
      m_stopRequested.store(false, std::memory_order_relaxed);
      ps2_stubs::resetSifState();
      resetIop();
-@@ -2482,6 +2991,7 @@ void PS2Runtime::run()
+@@ -2482,6 +3004,7 @@ void PS2Runtime::run()
              m_gs.setRasterBackend(std::move(backend));
          }
      }
@@ -4878,7 +4902,7 @@ index e60e0ba..b7a2877 100644
  
      std::thread gameThread([&]()
                             {
-@@ -2539,6 +3049,120 @@ void PS2Runtime::run()
+@@ -2539,6 +3062,120 @@ void PS2Runtime::run()
  
              }
          });
@@ -4999,7 +5023,7 @@ index e60e0ba..b7a2877 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2549,8 +3173,23 @@ void PS2Runtime::run()
+@@ -2549,8 +3186,23 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());
@@ -5025,14 +5049,21 @@ index e60e0ba..b7a2877 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2564,6 +3203,7 @@ void PS2Runtime::run()
+@@ -2564,7 +3216,14 @@ void PS2Runtime::run()
              m_debugUiDrawCallback(*this, m_debugUiUserData);
          }
          EndDrawing();
 +        ps2PadLatchHostInput();
  
++        if (ps2WarmupSeconds() > 0.0 && GetTime() >= ps2WarmupSeconds())
++        {
++            std::fprintf(stderr, "[warm-up] done after %.0f s\n", GetTime());
++            requestStop();
++            break;
++        }
          if (WindowShouldClose())
          {
+             RUNTIME_LOG("[run] window close requested, breaking out of loop");
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index a3280a8..8d3715d 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
@@ -5669,10 +5700,10 @@ index 0000000..a93a745
 +    };
 +}
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 67d8544..d7cbeb0 100644
+index 67d8544..edc0f34 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-@@ -1,26 +1,20 @@
+@@ -1,27 +1,55 @@
 -#include "runtime/ps2_vu1.h"
 -#include "runtime/gs/ps2_gif_arbiter.h"
 -#include "runtime/gs/gs_frontend.h"
@@ -5691,18 +5722,49 @@ index 67d8544..d7cbeb0 100644
 -
 -namespace
 +#include "vu1_aot_shared.h"
++
++// Equality compare for the hot program-table match and decode-hint checks below (round 41). Some toolchains (Zig) link their own
++// byte-by-byte memcmp/bcmp, which made the program-table match a measurable cost on the VU1 thread. Same result as
++// memcmp(a, b, n) == 0.
++#if defined(__AVX2__)
++#include <immintrin.h>
++#endif
++static inline bool vu1EqualBytes(const void *a, const void *b, size_t n)
+ {
+-    constexpr uint8_t laneForComponent(uint32_t component)
++    const uint8_t *x = static_cast<const uint8_t *>(a), *y = static_cast<const uint8_t *>(b);
++    size_t i = 0;
++#if defined(__AVX2__)
++    for (; i + 32u <= n; i += 32u)
+     {
+-        return static_cast<uint8_t>(1u << (3u - component));
++        const __m256i d = _mm256_xor_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(x + i)),
++                                           _mm256_loadu_si256(reinterpret_cast<const __m256i *>(y + i)));
++        if (!_mm256_testz_si256(d, d))
++            return false;
+     }
++#endif
++    for (; i + 8u <= n; i += 8u)
++    {
++        uint64_t u, v;
++        std::memcpy(&u, x + i, 8u);
++        std::memcpy(&v, y + i, 8u);
++        if (u != v)
++            return false;
++    }
++    for (; i < n; ++i)
++        if (x[i] != y[i])
++            return false;
++    return true;
+ }
+ 
 +// Offline test (round 32): PS2X_VU1_OFFLINE_KEEPSTOP=1 keeps the stop on XGKICK packets past 64 KB.
 +// Decode snapshots (round 32, PS2X_VU1_DECODE_SNAP=0: off): run() names the matched translated program(s) here
 +// before it brings the decode cache up to date; if an upload changed that range, the rebuild copies the program's
 +// decoded entries from a snapshot made once from its (fixed) bytes, instead of one memo lookup per pair. Decoding
 +// depends only on a pair's 8 bytes (and the unit), and matching compared every byte, so the entries are the same.
 +struct AotDecodeHint
- {
--    constexpr uint8_t laneForComponent(uint32_t component)
--    {
--        return static_cast<uint8_t>(1u << (3u - component));
--    }
--}
++{
 +    uint32_t addr = 0, size = 0;
 +    const uint8_t *bytes = nullptr;
 +};
@@ -5712,10 +5774,11 @@ index 67d8544..d7cbeb0 100644
 +static uint64_t g_xgBulkTails = 0; // round 32: bulk XGKICK tail steps (flushPipelines)
 +static const bool g_offKeepStop = [] { const char *v = std::getenv("PS2X_VU1_OFFLINE_KEEPSTOP"); return v && v[0] == '1'; }();
 +
- 
++
  void VU1Interpreter::addVfRead(InstructionUsage &usage, uint8_t reg, uint8_t lanes)
  {
-@@ -73,7 +67,26 @@ void VU1Interpreter::resetScheduler()
+     if (lanes == 0u)
+@@ -73,7 +101,26 @@ void VU1Interpreter::resetScheduler()
      m_vfWritePipeline = {};
      m_viWritePipeline = {};
      m_accWritePipeline = {};
@@ -5743,7 +5806,7 @@ index 67d8544..d7cbeb0 100644
      m_vfReady = {};
      m_viReady = {};
      m_accReady = {};
-@@ -89,6 +102,13 @@ void VU1Interpreter::resetScheduler()
+@@ -89,6 +136,13 @@ void VU1Interpreter::resetScheduler()
      m_stopRequested = false;
      m_pendingHaltD = false;
      m_pendingHaltT = false;
@@ -5757,7 +5820,7 @@ index 67d8544..d7cbeb0 100644
  }
  
  void VU1Interpreter::reset()
-@@ -197,12 +217,49 @@ void VU1Interpreter::applyDestAcc(const float *result, uint8_t dest)
+@@ -197,12 +251,49 @@ void VU1Interpreter::applyDestAcc(const float *result, uint8_t dest)
  void VU1Interpreter::normalizeFmacResult(float *result, uint8_t dest,
                                           uint8_t laneFlags[4])
  {
@@ -5807,7 +5870,7 @@ index 67d8544..d7cbeb0 100644
          long double exactResult = 0.0L;
          if (calculateFmacExactResult(component, exactResult))
          {
-@@ -478,6 +535,22 @@ uint32_t VU1Interpreter::calculateFmacProductSticky(uint8_t dest) const
+@@ -478,6 +569,22 @@ uint32_t VU1Interpreter::calculateFmacProductSticky(uint8_t dest) const
          }
  
          float product = left * right;
@@ -5830,7 +5893,7 @@ index 67d8544..d7cbeb0 100644
          const long double exactProduct = static_cast<long double>(left) * static_cast<long double>(right);
          const uint8_t productFlags = normalizeFmacExactResult(product, exactProduct);
          // Product-sum instructions report Z/S/U/O from the add/subtract result
-@@ -514,6 +587,12 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
+@@ -514,6 +621,12 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
          status |= flags;
      }
  
@@ -5843,7 +5906,7 @@ index 67d8544..d7cbeb0 100644
      FlagPipelineEntry *entry = nullptr;
      for (FlagPipelineEntry &candidate : m_flagPipeline)
      {
-@@ -533,6 +612,8 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
+@@ -533,6 +646,8 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
      entry->valid = true;
      entry->issueCycle = m_cycle;
      entry->readyCycle = m_cycle + kFmacLatency;
@@ -5852,7 +5915,7 @@ index 67d8544..d7cbeb0 100644
      entry->mac = mac;
      entry->status = status;
      entry->extraSticky = extraSticky;
-@@ -543,6 +624,15 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
+@@ -543,6 +658,15 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
  void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
  {
      uint8_t laneFlags[4]{};
@@ -5868,7 +5931,7 @@ index 67d8544..d7cbeb0 100644
      normalizeFmacResult(result, dest, laneFlags);
      updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
      applyDest(dst, result, dest);
-@@ -551,6 +641,14 @@ void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
+@@ -551,6 +675,14 @@ void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
  void VU1Interpreter::applyFmacDestAcc(float *result, uint8_t dest)
  {
      uint8_t laneFlags[4]{};
@@ -5883,7 +5946,7 @@ index 67d8544..d7cbeb0 100644
      normalizeFmacResult(result, dest, laneFlags);
      updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
      applyDestAcc(result, dest);
-@@ -558,6 +656,14 @@ void VU1Interpreter::applyFmacDestAcc(float *result, uint8_t dest)
+@@ -558,6 +690,14 @@ void VU1Interpreter::applyFmacDestAcc(float *result, uint8_t dest)
  
  void VU1Interpreter::queueFsset(uint16_t immediate)
  {
@@ -5898,7 +5961,7 @@ index 67d8544..d7cbeb0 100644
      for (FlagPipelineEntry &entry : m_flagPipeline)
      {
          if (entry.valid && entry.issueCycle == m_cycle)
-@@ -572,6 +678,8 @@ void VU1Interpreter::queueFsset(uint16_t immediate)
+@@ -572,6 +712,8 @@ void VU1Interpreter::queueFsset(uint16_t immediate)
              entry.valid = true;
              entry.issueCycle = m_cycle;
              entry.readyCycle = m_cycle + kFmacLatency;
@@ -5907,7 +5970,7 @@ index 67d8544..d7cbeb0 100644
              entry.status = static_cast<uint32_t>(immediate) & 0xFC0u;
              entry.writesSticky = true;
              return;
-@@ -583,6 +691,11 @@ void VU1Interpreter::queueFsset(uint16_t immediate)
+@@ -583,6 +725,11 @@ void VU1Interpreter::queueFsset(uint16_t immediate)
  void VU1Interpreter::queueClip(uint32_t clip)
  {
      m_workingClip = ((m_workingClip << 6) | (clip & 0x3Fu)) & 0xFFFFFFu;
@@ -5919,7 +5982,7 @@ index 67d8544..d7cbeb0 100644
      for (FlagPipelineEntry &entry : m_flagPipeline)
      {
          if (!entry.valid)
-@@ -591,6 +704,8 @@ void VU1Interpreter::queueClip(uint32_t clip)
+@@ -591,6 +738,8 @@ void VU1Interpreter::queueClip(uint32_t clip)
              entry.valid = true;
              entry.issueCycle = m_cycle;
              entry.readyCycle = m_cycle + kFmacLatency;
@@ -5928,7 +5991,7 @@ index 67d8544..d7cbeb0 100644
              entry.clip = m_workingClip;
              entry.writesClip = true;
              return;
-@@ -602,6 +717,14 @@ void VU1Interpreter::queueClip(uint32_t clip)
+@@ -602,6 +751,14 @@ void VU1Interpreter::queueClip(uint32_t clip)
  void VU1Interpreter::queueFcset(uint32_t clip)
  {
      m_workingClip = clip & 0xFFFFFFu;
@@ -5943,7 +6006,7 @@ index 67d8544..d7cbeb0 100644
      for (FlagPipelineEntry &entry : m_flagPipeline)
      {
          if (entry.valid && entry.issueCycle == m_cycle)
-@@ -615,6 +738,8 @@ void VU1Interpreter::queueFcset(uint32_t clip)
+@@ -615,6 +772,8 @@ void VU1Interpreter::queueFcset(uint32_t clip)
              entry.valid = true;
              entry.issueCycle = m_cycle;
              entry.readyCycle = m_cycle + kFmacLatency;
@@ -5952,7 +6015,7 @@ index 67d8544..d7cbeb0 100644
              entry.clip = m_workingClip;
              entry.writesClip = true;
              return;
-@@ -629,6 +754,9 @@ void VU1Interpreter::queueQ(float value, uint32_t latency, uint32_t statusDi)
+@@ -629,6 +788,9 @@ void VU1Interpreter::queueQ(float value, uint32_t latency, uint32_t statusDi)
      value = normalizeResult(value, ignoredFlags);
      m_fdiv.valid = true;
      m_fdiv.readyCycle = m_cycle + latency;
@@ -5962,7 +6025,7 @@ index 67d8544..d7cbeb0 100644
      m_fdiv.value = value;
      m_fdiv.statusDi = statusDi & 0x30u;
  }
-@@ -643,6 +771,8 @@ void VU1Interpreter::queueP(float value, uint32_t latency)
+@@ -643,6 +805,8 @@ void VU1Interpreter::queueP(float value, uint32_t latency)
          {
              entry.valid = true;
              entry.readyCycle = m_cycle + latency;
@@ -5971,7 +6034,7 @@ index 67d8544..d7cbeb0 100644
              entry.value = value;
              // EFU throughput is one cycle shorter than result visibility.
              m_efuResourceReady = m_cycle + (latency > 0u ? latency - 1u : 0u);
-@@ -654,12 +784,29 @@ void VU1Interpreter::queueP(float value, uint32_t latency)
+@@ -654,12 +818,29 @@ void VU1Interpreter::queueP(float value, uint32_t latency)
  
  void VU1Interpreter::queueStore(uint32_t address, const uint32_t words[4], uint8_t laneMask)
  {
@@ -6001,7 +6064,7 @@ index 67d8544..d7cbeb0 100644
              store.address = address;
              store.laneMask = laneMask;
              std::copy(words, words + 4, store.words.begin());
-@@ -681,6 +828,8 @@ void VU1Interpreter::queueVfWrite(uint8_t reg, uint8_t laneMask,
+@@ -681,6 +862,8 @@ void VU1Interpreter::queueVfWrite(uint8_t reg, uint8_t laneMask,
              write = {};
              write.valid = true;
              write.readyCycle = m_cycle + latency;
@@ -6010,7 +6073,7 @@ index 67d8544..d7cbeb0 100644
              write.sequence = ++m_nextWriteSequence;
              write.reg = reg;
              write.laneMask = laneMask;
-@@ -707,6 +856,8 @@ void VU1Interpreter::queueViWrite(uint8_t reg, int32_t value, uint32_t latency)
+@@ -707,6 +890,8 @@ void VU1Interpreter::queueViWrite(uint8_t reg, int32_t value, uint32_t latency)
              write = {};
              write.valid = true;
              write.readyCycle = m_cycle + latency;
@@ -6019,7 +6082,7 @@ index 67d8544..d7cbeb0 100644
              write.sequence = ++m_nextWriteSequence;
              write.reg = reg;
              write.value = value;
-@@ -728,6 +879,8 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
+@@ -728,6 +913,8 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
              write = {};
              write.valid = true;
              write.readyCycle = m_cycle + latency;
@@ -6028,7 +6091,7 @@ index 67d8544..d7cbeb0 100644
              write.sequence = ++m_nextWriteSequence;
              write.laneMask = laneMask;
              std::copy(value, value + 4, write.value.begin());
-@@ -744,6 +897,146 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
+@@ -744,6 +931,146 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
  
  void VU1Interpreter::commitReadyPipelines()
  {
@@ -6175,7 +6238,7 @@ index 67d8544..d7cbeb0 100644
      for (FlagPipelineEntry &entry : m_flagPipeline)
      {
          if (!entry.valid || entry.readyCycle > m_cycle)
-@@ -838,8 +1131,38 @@ void VU1Interpreter::commitReadyPipelines()
+@@ -838,8 +1165,38 @@ void VU1Interpreter::commitReadyPipelines()
          }
          write = {};
      }
@@ -6214,7 +6277,7 @@ index 67d8544..d7cbeb0 100644
  void VU1Interpreter::progressXgkick()
  {
      if (!m_xgkick.active || !m_activeVuData || m_activeVuDataSize == 0u)
-@@ -851,17 +1174,59 @@ void VU1Interpreter::progressXgkick()
+@@ -851,17 +1208,59 @@ void VU1Interpreter::progressXgkick()
          m_xgkick.cycleCredit -= 2u;
          if (m_xgkick.copiedBytes > XgkickPipeline::kBufferSize - 16u)
          {
@@ -6235,9 +6298,7 @@ index 67d8544..d7cbeb0 100644
 -        for (uint32_t i = 0; i < 16u; ++i)
 +        const uint32_t first = (m_xgkick.sourceAddress + m_xgkick.copiedBytes) % m_activeVuDataSize;
 +        if (__builtin_expect(g_xgHash, 0))
-         {
--            const uint32_t source = (m_xgkick.sourceAddress + m_xgkick.copiedBytes + i) % m_activeVuDataSize;
--            m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
++        {
 +            uint8_t byLoop[16], byMemcpy[16];
 +            for (uint32_t i = 0; i < 16u; ++i)
 +                byLoop[i] = m_activeVuData[(m_xgkick.sourceAddress + m_xgkick.copiedBytes + i) % m_activeVuDataSize];
@@ -6251,9 +6312,11 @@ index 67d8544..d7cbeb0 100644
 +            g_xgHashOld = xgFnv(g_xgHashOld, byLoop, 16u);
 +            g_xgHashNew = xgFnv(g_xgHashNew, byMemcpy, 16u);
 +            std::memcpy(m_xgkick.packet.data() + m_xgkick.copiedBytes, g_xgByteCopy ? byLoop : byMemcpy, 16u);
-         }
++        }
 +        else if (first + 16u <= m_activeVuDataSize && !g_xgByteCopy) // whole quadword, no wrap: same bytes as the loop
-+        {
+         {
+-            const uint32_t source = (m_xgkick.sourceAddress + m_xgkick.copiedBytes + i) % m_activeVuDataSize;
+-            m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
 +            // Bulk (round 32, PS2X_GIF_FAST, part "bulk"): inside a tag's data (not a GIFtag, not the tag's last
 +            // qword), copy every further qword the credit already pays for in one go: same bytes, same credit (2 per
 +            // qword), the tag end and the 64 KB limit are still handled by the per-qword path.
@@ -6267,7 +6330,7 @@ index 67d8544..d7cbeb0 100644
 +            std::memcpy(m_xgkick.packet.data() + m_xgkick.copiedBytes, m_activeVuData + first, 16u * (1u + extra));
 +            m_xgkick.cycleCredit -= 2u * extra;
 +            m_xgkick.copiedBytes += 16u * extra;
-+        }
+         }
 +        else
 +            for (uint32_t i = 0; i < 16u; ++i)
 +            {
@@ -6277,7 +6340,7 @@ index 67d8544..d7cbeb0 100644
          m_xgkick.copiedBytes += 16u;
  
          if (m_xgkick.currentTagEnd == 0u)
-@@ -890,6 +1255,11 @@ void VU1Interpreter::progressXgkick()
+@@ -890,6 +1289,11 @@ void VU1Interpreter::progressXgkick()
  
              if (tagBytes > XgkickPipeline::kBufferSize - qwordOffset)
              {
@@ -6289,7 +6352,7 @@ index 67d8544..d7cbeb0 100644
                  reportReservedInstruction(false, 0xFFFFFFFBu);
                  m_xgkick.active = false;
                  return;
-@@ -903,7 +1273,18 @@ void VU1Interpreter::progressXgkick()
+@@ -903,7 +1307,18 @@ void VU1Interpreter::progressXgkick()
          if (m_xgkick.copiedBytes >= m_xgkick.currentTagEnd)
          {
              if (m_xgkick.currentTagEop)
@@ -6308,7 +6371,7 @@ index 67d8544..d7cbeb0 100644
              else
              {
                  // The next transferred qword is another GIFtag.
-@@ -919,10 +1300,28 @@ void VU1Interpreter::finishXgkick()
+@@ -919,10 +1334,28 @@ void VU1Interpreter::finishXgkick()
      if (!m_xgkick.active)
          return;
  
@@ -6337,7 +6400,7 @@ index 67d8544..d7cbeb0 100644
      m_xgkick.active = false;
  }
  
-@@ -932,7 +1331,16 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
+@@ -932,7 +1365,16 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
          return;
  
      const uint32_t sourceAddress = (qwordAddress * 16u) % m_activeVuDataSize;
@@ -6355,7 +6418,7 @@ index 67d8544..d7cbeb0 100644
      m_xgkick.active = true;
      m_xgkick.sourceAddress = sourceAddress;
      m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
-@@ -951,12 +1359,32 @@ void VU1Interpreter::advanceOneCycle()
+@@ -951,12 +1393,32 @@ void VU1Interpreter::advanceOneCycle()
  
  void VU1Interpreter::advanceTo(uint64_t targetCycle)
  {
@@ -6388,7 +6451,7 @@ index 67d8544..d7cbeb0 100644
      if (m_fdiv.valid || m_xgkick.active)
          return true;
      for (const ScalarPipelineEntry &entry : m_efu)
-@@ -982,6 +1410,69 @@ bool VU1Interpreter::pipelinesPending() const
+@@ -982,6 +1444,69 @@ bool VU1Interpreter::pipelinesPending() const
  
  void VU1Interpreter::flushPipelines()
  {
@@ -6458,7 +6521,7 @@ index 67d8544..d7cbeb0 100644
      while (pipelinesPending())
          advanceOneCycle();
  }
-@@ -992,6 +1483,30 @@ uint64_t VU1Interpreter::calculatePairReadyCycle(const DecodedInstructionPair &d
+@@ -992,6 +1517,30 @@ uint64_t VU1Interpreter::calculatePairReadyCycle(const DecodedInstructionPair &d
      const InstructionUsage *usages[2] = {
          &decoded.upperUsage,
          &decoded.lowerUsage};
@@ -6489,7 +6552,7 @@ index 67d8544..d7cbeb0 100644
      for (const InstructionUsage *usage : usages)
      {
          if (!usage)
-@@ -1063,6 +1578,12 @@ void VU1Interpreter::markPairWrites(const DecodedInstructionPair &decoded)
+@@ -1063,6 +1612,12 @@ void VU1Interpreter::markPairWrites(const DecodedInstructionPair &decoded)
          }
      }
  
@@ -6502,7 +6565,7 @@ index 67d8544..d7cbeb0 100644
      for (uint32_t reg = 1; reg < m_viReady.size(); ++reg)
      {
          if ((decoded.lowerUsage.viWrite & (1u << reg)) != 0u)
-@@ -1537,8 +2058,162 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
+@@ -1537,8 +2092,162 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
                                               const PS2Memory *memory, uint64_t generation)
  {
      const uint32_t pairCount = std::min<uint32_t>(codeSize / 8u, kMaxDecodedPairs);
@@ -6610,9 +6673,9 @@ index 67d8544..d7cbeb0 100644
 +        {
 +            if (!h.bytes || ((h.addr | h.size) & 7u) != 0u || h.size == 0u || (h.addr + h.size) / 8u > pairCount)
 +                continue;
-+            if (std::memcmp(sh->bytes + h.addr, vuCode + h.addr, h.size) == 0)
++            if (vu1EqualBytes(sh->bytes + h.addr, vuCode + h.addr, h.size))
 +                continue; // that range is unchanged: the loop below skips it anyway
-+            if (std::memcmp(vuCode + h.addr, h.bytes, h.size) != 0)
++            if (!vu1EqualBytes(vuCode + h.addr, h.bytes, h.size))
 +                continue; // not the program's bytes (cannot happen after a match; then the loop below does it)
 +            static std::map<const uint8_t *, std::vector<DecodedInstructionPair>> snaps;
 +            std::vector<DecodedInstructionPair> &v = snaps[h.bytes];
@@ -6666,7 +6729,7 @@ index 67d8544..d7cbeb0 100644
  
      m_cachedVuCode = vuCode;
      m_cachedMemory = memory;
-@@ -1586,12 +2261,37 @@ void VU1Interpreter::reportReservedInstruction(bool upper, uint32_t instruction)
+@@ -1586,12 +2295,37 @@ void VU1Interpreter::reportReservedInstruction(bool upper, uint32_t instruction)
      m_stopRequested = true;
  }
  
@@ -6704,7 +6767,7 @@ index 67d8544..d7cbeb0 100644
      resetScheduler();
      m_state.pc = startPC & microAddressMask();
      m_state.ebit = false;
-@@ -1607,6 +2307,21 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -1607,6 +2341,21 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
      m_state.vf[0][1] = 0.0f;
      m_state.vf[0][2] = 0.0f;
      m_state.vf[0][3] = 1.0f;
@@ -6726,7 +6789,7 @@ index 67d8544..d7cbeb0 100644
      run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
  }
  
-@@ -1619,29 +2334,1176 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
+@@ -1619,29 +2368,1176 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
      m_state.itop = itop;
      m_state.stoppedByD = false;
      m_state.stoppedByT = false;
@@ -7721,7 +7784,7 @@ index 67d8544..d7cbeb0 100644
 +            aotCached = nullptr;
 +            aotCached2 = nullptr;
 +            const auto matches = [&](const AotProgram &q) {
-+                return q.addr + q.size <= codeSize && std::memcmp(vuCode + q.addr, q.bytes, q.size) == 0;
++                return q.addr + q.size <= codeSize && vu1EqualBytes(vuCode + q.addr, q.bytes, q.size);
 +            };
 +            // The table lists whole packets first, then heads alone (VU 0x0000) and tails alone (0x0800 on): the game
 +            // sometimes uploads one packet's head with another packet's 0x0800/0x1000 pieces.
@@ -7906,7 +7969,7 @@ index 67d8544..d7cbeb0 100644
          if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)
          {
              reportReservedInstruction(decoded.upperUsage.reserved, decoded.upperUsage.reserved ? decoded.upper : decoded.lower);
-@@ -1664,6 +3526,16 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1664,6 +3560,16 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
  
          uint8_t writtenVi = 0u;
          int32_t oldVi = 0;
@@ -7923,7 +7986,7 @@ index 67d8544..d7cbeb0 100644
          for (uint32_t reg = 1; reg < 16u; ++reg)
          {
              if ((decoded.lowerUsage.viWrite & (1u << reg)) != 0u)
-@@ -1832,6 +3704,26 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1832,6 +3738,26 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
              break;
      }
  
@@ -7950,7 +8013,7 @@ index 67d8544..d7cbeb0 100644
      if (programEnded)
      {
          flushPipelines();
-@@ -1841,6 +3733,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1841,6 +3767,29 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          m_pendingHaltT = false;
      }
      m_state.cycles = m_cycle;
