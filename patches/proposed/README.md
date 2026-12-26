@@ -10,13 +10,20 @@ checks pass.
 together and build into a full ps2_runtime (so 0008 and 0009 now compile for real, not just a syntax check);
 0010's lockstep results are the same there: 1,152,039 runs 0 mismatches, self-test 131 flagged, horizon off 3.
 
+**Deck results (2026-12-26 overnight):** each patch built alone; job hashes match in Tournament. 0008 and 0009: no
+effect seen in play (no unaligned LQ/SQ; the only UNPACK format used was V4-32, so 0009 never runs). 0010: full
+suite clean, but the 7 known cycle cases remain: they are in the native passes, not stage 2/3, so the write horizon
+is not their cause; S2ANY and slots gave no visible speed gain. Full suites for 0008/0009 not run yet. None of
+the three is in Beta 1.
+
 ## 0008-lq-sq-force-16-byte-alignment.diff
 - Port of upstream PS2Recomp a4dabd4 (#400). The EE ignores the low 4 bits of the address on LQ and SQ
   (128-bit loads and stores). Our runtime read and wrote the exact unaligned bytes on the fast path, and the
   slow path threw an exception.
-- Why it may matter for Budokai: `dmaRefImage` (0x104BE8) sets the shift amount from an address
-  (MTSAB), loads with LQ and realigns with QFSRV, the pattern that relies on this. If it ever runs with an
-  unaligned source, the image data it packages is shifted.
+- Why we looked: chat found a function using the MTSAB + LQ + QFSRV pattern that relies on this and named it
+  `dmaRefImage` (0x104BE8). **Correction (Deck, 2026-12-26): 0x104BE8 has no LQ or SQ; the realigning code is the
+  movie decoder just after it, and it is given aligned addresses.** The Deck's census (Tournament, Practice, DU
+  overworld) saw no unaligned LQ/SQ at all, so 0008 changes nothing seen in play so far.
 - Includes upstream's unit tests (ps2xTest/src/ps2_memory_tests.cpp).
 
 ## 0009-vif1-unpack-v4-5-bit-positions.diff
