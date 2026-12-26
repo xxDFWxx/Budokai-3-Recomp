@@ -508,6 +508,8 @@ void App::finish_install() {
 }
 
 void App::draw_installing() {
+    // Drawing slowly here leaves the processor and the heat budget to the compiler. Asked for every frame; any other screen runs at 60.
+    ui_.slow_frames();
     const auto& p = run_.progress();
     ui_.header(install_is_update_ ? "Updating" : "Building the game", "Keep the Deck plugged in. You can leave this running.");
     const double f = b3::install_fraction(p);

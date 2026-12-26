@@ -25,6 +25,7 @@ struct InstallProgress {
     std::string stage_id;           // setup.sh stage: "1/6", "2/6", "2b/6", "3/6", "4/6", "5/6", "6/6"
     std::string stage_text;         // "generate C++ from SLUS_209.98"
     int ninja_done = 0, ninja_total = 0;
+    int big_total = 0, big_done = 0; // the big VU1 files among them (setup.sh says how many are left to compile)
     bool done = false;
     bool saw_protocol = false;      // install-engine.sh speaks @@B3: ignore the fallback step lines
     std::string error;
@@ -36,6 +37,11 @@ struct InstallProgress {
 void feed_install_line(InstallProgress& s, const std::string& line);
 // 0..1, from the step, the setup.sh stage and ninja's counter (weights from the Deck's alpha build timings).
 double install_fraction(const InstallProgress& s);
+// The compile step in units of one ordinary file; a big VU1 file counts as many.
+double compile_units_done(const InstallProgress& s);
+double compile_units_total(const InstallProgress& s);
+// Seconds left in the compile step after 't' seconds in it (the Deck's usual rate, replaced by the measured one as it goes).
+double compile_eta_s(const InstallProgress& s, double t);
 // One plain line for the screen: "Compiling the game: 812 of 2,042 files".
 std::string install_status_line(const InstallProgress& s);
 
@@ -63,9 +69,8 @@ private:
     std::chrono::steady_clock::time_point t0_;
     bool running_ = false, finished_ = false, cancelled_ = false;
     int exit_code_ = -1;
-    // Compile-rate estimate: when ninja's counter for the game was first seen (works for resumed builds too).
-    std::chrono::steady_clock::time_point compile_t0_;
-    int compile_done0_ = -1;
+    std::chrono::steady_clock::time_point compile_t0_;  // when ninja's counter for the game was first seen
+    bool compiling_ = false;
 };
 
 std::string format_count(int n);  // 2042 -> "2,042"

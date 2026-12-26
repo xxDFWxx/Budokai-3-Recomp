@@ -127,6 +127,9 @@ void Ui::end_frame() {
     const Rectangle dst{(sw - kW * scale) / 2, (sh - kH * scale) / 2, kW * scale, kH * scale};
     DrawTexturePro(canvas_.texture, src, dst, {0, 0}, 0, WHITE);
     EndDrawing();
+    if (slow_ != was_slow_) SetTargetFPS(slow_ ? 15 : 60);
+    was_slow_ = slow_;
+    slow_ = false;
 }
 
 void Ui::text(const std::string& s, float x, float y, float size, Color c) const {

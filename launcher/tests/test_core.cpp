@@ -131,6 +131,25 @@ static void test_engine() {
     CHECK(install_status_line(p) == "Compiling the game: 812 of 2,042 files");
     const double f6 = install_fraction(p);
     CHECK(f6 > f4 && f6 < 1.0);
+    // The big VU1 files come early and take most of the time: the estimate must not run away (real Deck build: 52 minutes).
+    InstallProgress b;
+    feed_install_line(b, "@@B3 STEP 5 7 Building");
+    feed_install_line(b, "=== 6/6 build the game (ps2EntryRunner) ===");
+    feed_install_line(b, "big files to compile: 24");
+    CHECK(b.big_total == 24);
+    feed_install_line(b, "[154/2042] Building CXX object ps2xRuntime/CMakeFiles/x.dir/a.cpp.o");
+    double left = compile_eta_s(b, 5 * 60) / 60;
+    CHECK(left > 40 && left < 75);
+    for (int i = 0; i < 8; i++) feed_install_line(b, "[" + std::to_string(155 + i) + "/2042] Building CXX object x.dir/vu/generated/vu1_aot_shard_0" + std::to_string(i) + ".cpp.o");
+    CHECK(b.big_done == 8 && install_status_line(b).find("big ones") != std::string::npos);
+    left = compile_eta_s(b, 12.3 * 60) / 60;
+    CHECK(left > 32 && left < 52);
+    for (int i = 0; i < 16; i++) feed_install_line(b, "[" + std::to_string(200 + i) + "/2042] Building CXX object x.dir/vu/generated/vu1_aot_shard_10.cpp.o");
+    left = compile_eta_s(b, 32.5 * 60) / 60;
+    CHECK(left > 14 && left < 28);
+    CHECK(install_fraction(b) > 0.5 && install_status_line(b).find("big ones") == std::string::npos);
+    feed_install_line(b, "[2042/2042] Linking CXX executable ps2xRuntime/ps2EntryRunner");
+    CHECK(compile_units_done(b) == compile_units_total(b) && compile_eta_s(b, 52 * 60) < 130);
     feed_install_line(p, "ERROR: the build failed (see the last lines above).");
     feed_install_line(p, "  -> Run ./install.sh again: finished parts are kept and skipped.");
     CHECK(p.error == "the build failed (see the last lines above)." && p.hints.size() == 1);

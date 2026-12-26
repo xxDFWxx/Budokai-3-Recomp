@@ -284,6 +284,14 @@ build() {
         -DPS2X_ENABLE_RUNNER_PCH=ON -DPS2X_RUNTIME_ARCH="$RUNTIME_FLAGS" \
         -DPS2X_FUNCTION_LOG_TRACKER=OFF -DPS2X_RUNNER_HOT_LIST="$HERE/config/hot_functions.txt" -DPS2X_RUNNER_HOT_OPT=-O3 \
         -DPS2X_PCSX2_GS_DIR="$HERE/gs_pcsx2" -DPS2X_PCSX2_SRC="$PCSX2_SRC"
+    # For the launcher's time estimate: how many of the big VU1 files (minutes each, the rest take seconds) are left to compile.
+    # (ninja's dry run can't tell: the globs in CMakeLists.txt make it stop at "Re-running CMake".)
+    local big=0 c o
+    for c in "$SRC"/ps2xRuntime/src/lib/vu/generated/vu1_aot_shard_*.cpp; do
+        o="$SRC/out/build/ps2xRuntime/CMakeFiles/ps2_runtime.dir/src/lib/vu/generated/${c##*/}.o"
+        if [ ! -s "$o" ] || [ -n "$(find "$SRC/ps2xRuntime/src/lib/vu" "$SRC/ps2xRuntime/include" -type f -newer "$o" -print -quit)" ]; then big=$((big+1)); fi
+    done
+    echo "big files to compile: $big"
     time ninja -C "$SRC/out/build" -j"$JOBS" ps2EntryRunner
     local bin="$SRC/out/build/ps2xRuntime/ps2EntryRunner"
     # One-time backups: made only if no backup exists yet, so the first copy found

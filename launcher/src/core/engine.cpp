@@ -17,6 +17,10 @@ const char* kStageOrder[] = {"0/6", "1/6", "2/6", "2b/6", "3/6", "4/6", "5/6", "
 // Steps 1-4 (checks, find disc, extract, saves) and 6-7 (settings, shortcut) share what's left.
 const double kBefore[] = {0.0, 0.005, 0.005, 0.04, 0.0};  // weight of steps 1..4 (index = step)
 constexpr double kBuildShare = 0.95;                          // step 5
+// Measured on the Deck (Zig, 4 jobs): 24 VU1 files take 32 of the 52 minutes, the other 2,018 files the rest.
+constexpr double kBigFile = 115;          // one big file = this many ordinary ones
+constexpr double kUnitsPerSecond = 1.53;  // the Deck's rate, where the estimate starts
+constexpr double kPriorSeconds = 600;     // how much that starting rate counts
 
 std::string human_stage(const std::string& id, const std::string& raw) {
     if (id == "0/6") return "Checking the game program";
@@ -54,6 +58,7 @@ void feed_install_line(InstallProgress& s, const std::string& raw) {
     static const std::regex step_line(R"(^\[(\d+)/(\d+)\] (.*?)\s+\(\d\d:\d\d, \d+ min so far\)\s*$)");
     static const std::regex stage_line(R"(^=== (\d+b?/6) (.*) ===$)");
     static const std::regex ninja_line(R"(^\[(\d+)/(\d+)\] (Building|Linking|Generating|Running|Copying))");
+    static const std::regex big_line(R"(^big files to compile: (\d{1,4})$)");
     std::smatch m;
     if (std::regex_match(line, m, proto)) {
         s.saw_protocol = true;
@@ -89,11 +94,14 @@ void feed_install_line(InstallProgress& s, const std::string& raw) {
         s.stage_id = m[1];
         s.stage_text = human_stage(s.stage_id, m[2]);
         s.ninja_done = s.ninja_total = 0;
+        s.big_done = s.big_total = 0;
         return;
     }
+    if (std::regex_match(line, m, big_line)) { s.big_total = std::stoi(m[1]); return; }
     if (std::regex_search(line, m, ninja_line)) {
         s.ninja_done = std::stoi(m[1]);
         s.ninja_total = std::stoi(m[2]);
+        if (line.find("vu1_aot_shard") != std::string::npos && ++s.big_done > s.big_total) s.big_total = s.big_done;
         return;
     }
     if (!s.saw_protocol) {
@@ -101,6 +109,13 @@ void feed_install_line(InstallProgress& s, const std::string& raw) {
         if (starts_with(line, "  -> ") && !s.error.empty()) { s.hints.push_back(trim(line.substr(5))); return; }
         if (starts_with(line, "== Done in ")) s.done = true;
     }
+}
+
+double compile_units_done(const InstallProgress& s) { return s.ninja_done + (kBigFile - 1) * s.big_done; }
+double compile_units_total(const InstallProgress& s) { return s.ninja_total + (kBigFile - 1) * s.big_total; }
+double compile_eta_s(const InstallProgress& s, double t) {
+    const double done = compile_units_done(s), rate = (done + kUnitsPerSecond * kPriorSeconds) / (t + kPriorSeconds);
+    return (compile_units_total(s) - done) / rate + 120;  // + install, settings, preparing the graphics
 }
 
 double install_fraction(const InstallProgress& s) {
@@ -120,7 +135,7 @@ double install_fraction(const InstallProgress& s) {
     }
     auto cur = kStageWeight.find(s.stage_id);
     if (cur != kStageWeight.end() && s.ninja_total > 0)
-        f += kBuildShare * cur->second / stage_sum * double(s.ninja_done) / s.ninja_total;
+        f += kBuildShare * cur->second / stage_sum * compile_units_done(s) / compile_units_total(s);
     return std::min(f, 0.99);
 }
 
@@ -128,7 +143,8 @@ std::string install_status_line(const InstallProgress& s) {
     if (s.done) return "Finished";
     std::string t = s.stage_text.empty() ? s.step_text : s.stage_text;
     if (s.stage_id == "6/6" && s.ninja_total > 0)
-        t += ": " + format_count(s.ninja_done) + " of " + format_count(s.ninja_total) + " files";
+        t += ": " + format_count(s.ninja_done) + " of " + format_count(s.ninja_total) + " files" +
+             (s.big_done < s.big_total ? " (the big ones take several minutes)" : "");
     else if (s.ninja_total > 0)
         t += " (" + std::to_string(s.ninja_done * 100 / s.ninja_total) + "%)";
     return t;
@@ -172,20 +188,22 @@ bool InstallRun::start(const std::filesystem::path& program_dir, const std::file
     running_ = true;
     finished_ = cancelled_ = false;
     exit_code_ = -1;
-    compile_done0_ = -1;
+    compiling_ = false;
     log_ << "# launcher: started install-engine.sh " << (disc.empty() ? "" : disc.string()) << " at " << now_readable() << "\n";
     return true;
 }
 
 void InstallRun::update() {
     if (!running_) return;
-    for (const auto& l : proc_.poll_lines()) {
+    const auto lines = proc_.poll_lines();
+    for (const auto& l : lines) {
         log_ << l << "\n";
         feed_install_line(progress_, l);
     }
-    if (progress_.stage_id == "6/6" && progress_.ninja_total > 0 && compile_done0_ < 0) {
+    if (!lines.empty()) log_.flush();  // so the log is complete even if the machine loses power
+    if (progress_.stage_id == "6/6" && progress_.ninja_total > 0 && !compiling_) {
         compile_t0_ = std::chrono::steady_clock::now();
-        compile_done0_ = progress_.ninja_done;
+        compiling_ = true;
     }
     if (!proc_.running()) {
         for (const auto& l : proc_.poll_lines()) {
@@ -216,12 +234,8 @@ double InstallRun::elapsed_s() const {
 
 double InstallRun::eta_s() const {
     const auto& p = progress_;
-    if (p.stage_id == "6/6" && compile_done0_ >= 0 && p.ninja_total > 0) {
-        const int done = p.ninja_done - compile_done0_;
-        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - compile_t0_).count();
-        if (done >= 20 && t >= 30) return t / done * (p.ninja_total - p.ninja_done) + 120;  // + install, settings, sync
-        return -1;
-    }
+    if (p.stage_id == "6/6" && compiling_ && p.ninja_total > 0)
+        return compile_eta_s(p, std::chrono::duration<double>(std::chrono::steady_clock::now() - compile_t0_).count());
     const double f = install_fraction(progress_);
     const double e = elapsed_s();
     if (f < 0.08 || e < 60) return -1;  // too early to say

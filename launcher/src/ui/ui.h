@@ -38,6 +38,7 @@ public:
     void shutdown();
     void begin_frame();   // reads input, starts drawing onto the canvas
     void end_frame();     // scales the canvas into the window
+    void slow_frames() { slow_ = true; }  // this frame may be followed by a pause: 15 a second instead of 60
     const Input& in() const { return in_; }
     void consume();       // forget this frame's presses (after a screen change, so one press doesn't act twice)
     void set_input(const Input& i) { in_ = i; }
@@ -76,6 +77,7 @@ private:
     float hold_[4] = {0, 0, 0, 0};  // repeat timers: up, down, left, right
     Vector2 last_mouse_{-1, -1};
     int frame_ = 0;               // the mouse is ignored for the first frames (its start position isn't a choice)
+    bool slow_ = false, was_slow_ = false;
     std::map<long, int> scroll_;  // per menu (keyed by its position)
 };
 }  // namespace b3ui
