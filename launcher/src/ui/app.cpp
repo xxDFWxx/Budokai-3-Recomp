@@ -250,15 +250,17 @@ void App::draw_dialog() {
 }
 
 // ---------------------------------------------------------------- first run
+// 2.5 s (1.2 was easy to miss in the Beta 1 check): long enough to read the line and hold Select.
+constexpr double kSplashSeconds = 2.5;
 void App::draw_splash() {
     const double t = GetTime() - screen_t0_;
     ui_.text_center("Budokai 3 (Recomp)", kW / 2.0f, 300, 56, col::text);
     ui_.text_center("Starting...", kW / 2.0f, 380, 30, col::muted);
     ui_.text_center("Hold Select (or B) for options", kW / 2.0f, 470, 26, col::accent);
-    ui_.progress_bar(kW / 2.0f - 200, 430, 400, 8, std::min(1.0, t / 1.2));
+    ui_.progress_bar(kW / 2.0f - 200, 430, 400, 8, std::min(1.0, t / kSplashSeconds));
     if (ui_.in().options_held) { go(Screen::Start); return; }
     const bool check_done = !cfg_.check_updates || upd_.finished();
-    if (t >= 1.2 && (check_done || t >= 3.0)) {
+    if (t >= kSplashSeconds && (check_done || t >= 3.0)) {
         if (upd_.result() && b3::should_offer(cfg_, *upd_.result(), b3::unix_now())) {
             rel_ = upd_.result();
             offer_from_splash_ = true;

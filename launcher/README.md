@@ -22,7 +22,7 @@ One program that is both the installer and the start screen. Written in chat on 
 ## Flow (as decided)
 
 - **First run:** Welcome → find the disc → check it → system check → picture shape → resolution → confirm → build → Add to Steam (skipped when started from Steam) → Done. The picture questions come **before** the build, so the player can walk away for the hour (a small change from the spec).
-- **Later starts:** a 1.2 s splash ("Hold Select (or B) for options"), while the update check runs (up to 3 s). If a new version is offered and not snoozed → the update screen. Otherwise → straight into the game.
+- **Later starts:** a 2.5 s splash ("Hold Select (or B) for options"), while the update check runs (up to 3 s). If a new version is offered and not snoozed → the update screen. Otherwise → straight into the game.
 - **Start screen** (held Select/B, "Always show this screen", or after setup): Play, Settings, Updates, Saves, Help and logs, Quit.
 - **An interrupted install** (`install_in_progress=1` in launcher.ini) → "Finish setting up?" → Resume (install.sh skips finished stages).
 - **Program files newer than the built game** (VERSION ≠ `.installed` version) → the start screen offers "Finish updating" (rebuild).

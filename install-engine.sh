@@ -67,7 +67,8 @@ free_mb=$(df -P -BM "$WORK" | awk 'NR==2 {gsub("M","",$4); print $4}')
 info "disk ok: $((free_mb / 1000)) GB free (needs about $(( (need_mb + 999) / 1000 )) GB)"
 mem_mb=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo); cpus=$(nproc)
 [ "$mem_mb" -ge 3000 ] || die "only $mem_mb MB of memory free; compiling needs at least 3 GB." "Close other programs (browsers, games) and try again."
-jobs=$(( mem_mb / 1500 )); [ "$jobs" -gt "$cpus" ] && jobs=$cpus; [ "$jobs" -gt 4 ] && jobs=4
+# The biggest files (the VU1 programs) take about 3 GB each to compile, so that is what every job is counted as.
+jobs=$(( mem_mb / 3000 )); [ "$jobs" -gt "$cpus" ] && jobs=$cpus; [ "$jobs" -gt 4 ] && jobs=4
 JOBS="${JOBS:-$jobs}"; info "memory ok: $mem_mb MB free, $JOBS compile jobs at once"
 
 # ---------------------------------------------------------------- 2. find the game
