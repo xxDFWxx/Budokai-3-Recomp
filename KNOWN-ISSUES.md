@@ -1,19 +1,19 @@
 # Known issues
 
-Things we know about in this alpha. If you hit something that isn't listed here, please open an issue with what you were doing, your hardware and the log file.
+Things we know about in this beta. If you hit something that isn't listed here, please open an issue with what you were doing, your hardware and the log file.
 
 ## Performance
 
 - **First launch:** the opening movie and the first fight may stutter briefly while graphics are prepared for the first time. Later starts are smooth.
 - **Entering the Dragon Universe overworld:** about 10 seconds slightly below 60 (55–58 fps) while the area loads, then a steady 60, widescreen included.
-- **Saving in Dragon Universe:** the game slows down while the green "saving" box is on screen. The save itself is written correctly. Planned for the beta.
+- **Saving in Dragon Universe:** the game slows down while the green "saving" box is on screen. The save itself is written correctly. Planned for a later beta.
 - **3× resolution scaling:** can dip slightly below 60 in the heaviest stages. 1× and 2× hold 60 on the Steam Deck.
 - **Steam downloads while you play** slow the game down: a game or update downloading in the background takes CPU time and disk speed, and fights can lag. Pause downloads in Steam (Downloads page) while playing.
 
 ## Graphics
 
 - **Widescreen stretches the HUD:** health bars, ki bars and text are widened along with the 3D view.
-- **Rare: in a fight the stage scenery can disappear for a while** (the fighters, sound and damage keep working), then come back. Seen once on a Steam Deck. If it happens to you, please report it with a log from Bug report mode (`B3_DEBUG=1`).
+- **Rare: in a fight the stage scenery can disappear for a while** (the fighters, sound and damage keep working), then come back. Seen once on a Steam Deck. If it happens to you, please report it with a log from Bug report mode (hold Select while starting > Settings).
 
 ## Movies
 

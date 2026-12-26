@@ -1,4 +1,6 @@
-# README.md / KNOWN-ISSUES.md corrections for Beta 1 (for the maintainer; not applied)
+# README.md / KNOWN-ISSUES.md corrections for Beta 1
+
+**Applied by chat on 2026-12-26** (all seven text changes; the "First launch" row needed no change).
 
 Checked against what Beta 1 ships (round 43, 2026-12-26).
 

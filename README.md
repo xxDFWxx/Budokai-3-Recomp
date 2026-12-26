@@ -33,7 +33,7 @@ The launcher checks your copy and tells you clearly if it isn't a supported vers
 
 - **Steam Deck** with up-to-date SteamOS (the platform we test on), or a Linux PC with an x86-64 CPU that supports AVX2 (most PCs from the last ten years). Other Linux PCs should work; please report how it goes.
 - Your own copy of the USA Greatest Hits release (SLUS-20998), as a disc image (`.iso`) made from your disc.
-- About 15 GB of free space and an internet connection during setup: it downloads PS2Recomp and PCSX2's renderer at fixed versions. The compiler comes with the download.
+- About 12 GB of free space and an internet connection during setup: it downloads PS2Recomp and PCSX2's renderer at fixed versions. Setup also downloads the compiler and build tools (about 145 MB), at fixed versions and checked.
 - Time for the first build: the game is compiled on your machine, which takes **60–90 minutes on a Steam Deck**. Keep the Deck plugged in; the launcher keeps it awake while it builds.
 
 ## Installation
@@ -47,11 +47,11 @@ The launcher checks your copy and tells you clearly if it isn't a supported vers
 
 Your disc image is only read, never changed. If setup is interrupted (power, sleep), start the launcher again and choose **Resume**: finished parts are kept.
 
-**Coming from the alpha?** Install Beta 1 as above. When it finishes, the launcher finds your alpha saves and offers to copy them across (the old folder isn't changed). Once you have checked your saves are there in the new version, you can delete the old alpha folder and its distrobox.
+**Coming from the alpha?** Install Beta 1 as above. When it finishes, the launcher finds your alpha saves and offers to copy them across (the old folder isn't changed). Once you have checked your saves are there in the new version, you can delete the old alpha folder and its distrobox. It also offers to make your old Steam shortcut start this version, so you don't get two.
 
 **Every start after that** goes straight into the game. **Hold Select (or B) while it starts** to open the launcher's start screen: settings, updates, save backups, and help and logs.
 
-**Updating:** when a new version is out, the launcher tells you when you start the game, with what's new and the download size, and asks first. It backs up your saves, checks the download against its checksum, and rebuilds (a few minutes, or up to an hour if the game code changed). It never downloads anything unless you choose **Update now**.
+**Updating:** when a new version is out, the launcher tells you when you start the game, with what's new and the download size, and asks first. It backs up your saves, checks the download against its checksum, and rebuilds (a few minutes, or 60–90 minutes if the game code changed). It never downloads anything unless you choose **Update now**.
 
 The first launch may stutter briefly in the opening movie and the first fight while graphics are prepared. Later starts are smooth.
 
