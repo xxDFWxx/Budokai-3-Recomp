@@ -236,9 +236,7 @@ double InstallRun::eta_s() const {
     const auto& p = progress_;
     if (p.stage_id == "6/6" && compiling_ && p.ninja_total > 0)
         return compile_eta_s(p, std::chrono::duration<double>(std::chrono::steady_clock::now() - compile_t0_).count());
-    const double f = install_fraction(progress_);
-    const double e = elapsed_s();
-    if (f < 0.08 || e < 60) return -1;  // too early to say
-    return e / f - e;
+    if (p.step > 5) return 90;  // picture settings and preparing the graphics
+    return -1;  // the compile is most of the time, and how much of it is left isn't known before it starts (resumed installs)
 }
 }  // namespace b3
