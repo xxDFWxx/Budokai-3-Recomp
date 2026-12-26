@@ -26,6 +26,7 @@ struct InstallProgress {
     std::string stage_text;         // "generate C++ from SLUS_209.98"
     int ninja_done = 0, ninja_total = 0;
     int big_total = 0, big_done = 0; // the big VU1 files among them (setup.sh says how many are left to compile)
+    bool compile_started = false;    // setup.sh said the compile begins (its first file can take minutes)
     bool done = false;
     bool saw_protocol = false;      // install-engine.sh speaks @@B3: ignore the fallback step lines
     std::string error;
@@ -69,7 +70,7 @@ private:
     std::chrono::steady_clock::time_point t0_;
     bool running_ = false, finished_ = false, cancelled_ = false;
     int exit_code_ = -1;
-    std::chrono::steady_clock::time_point compile_t0_;  // when ninja's counter for the game was first seen
+    std::chrono::steady_clock::time_point compile_t0_;  // when the compile began
     bool compiling_ = false;
 };
 

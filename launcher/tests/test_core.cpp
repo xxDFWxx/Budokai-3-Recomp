@@ -136,7 +136,7 @@ static void test_engine() {
     feed_install_line(b, "@@B3 STEP 5 7 Building");
     feed_install_line(b, "=== 6/6 build the game (ps2EntryRunner) ===");
     feed_install_line(b, "big files to compile: 24");
-    CHECK(b.big_total == 24);
+    CHECK(b.big_total == 24 && b.compile_started);
     feed_install_line(b, "[154/2042] Building CXX object ps2xRuntime/CMakeFiles/x.dir/a.cpp.o");
     double left = compile_eta_s(b, 5 * 60) / 60;
     CHECK(left > 40 && left < 75);

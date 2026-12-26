@@ -97,7 +97,7 @@ void feed_install_line(InstallProgress& s, const std::string& raw) {
         s.big_done = s.big_total = 0;
         return;
     }
-    if (std::regex_match(line, m, big_line)) { s.big_total = std::stoi(m[1]); return; }
+    if (std::regex_match(line, m, big_line)) { s.big_total = std::stoi(m[1]); s.compile_started = true; return; }
     if (std::regex_search(line, m, ninja_line)) {
         s.ninja_done = std::stoi(m[1]);
         s.ninja_total = std::stoi(m[2]);
@@ -201,7 +201,7 @@ void InstallRun::update() {
         feed_install_line(progress_, l);
     }
     if (!lines.empty()) log_.flush();  // so the log is complete even if the machine loses power
-    if (progress_.stage_id == "6/6" && progress_.ninja_total > 0 && !compiling_) {
+    if (progress_.stage_id == "6/6" && (progress_.compile_started || progress_.ninja_total > 0) && !compiling_) {
         compile_t0_ = std::chrono::steady_clock::now();
         compiling_ = true;
     }
