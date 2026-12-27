@@ -49,3 +49,10 @@ PCSX2 applies FXAA and shade boost in `GSRenderer::Merge`, to `GetCurrent()`. Th
 ## Launcher
 
 The launcher's Settings screen will need the same keys (writing settings.txt). Not done here.
+
+## Launcher side (done on beta2-prep, 27 Dec)
+
+- `launcher/src/core/config.*`: the new keys, with the same validation as the game. They're written only when changed from the default (or already in the file), so Beta 1 style files stay as they were.
+- Settings has a new **Graphics and sound** page (screenshots in `screenshots/`). 33 new launcher tests; 138 of 138 pass, and the app builds.
+- **Don't ship this page before the game side is wired in:** until then the options are saved but do nothing in the game.
+- The sound-sync switch (`PS2X_AUDIO_SYNC`, see beta2/audio) is deliberately not in the launcher yet. It's a test switch until xxDFWxx has listened to it.

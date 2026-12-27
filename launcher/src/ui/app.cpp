@@ -146,6 +146,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "confirm") go(Screen::Confirm);
     else if (name == "start") go(Screen::Start);
     else if (name == "settings") go(Screen::Settings);
+    else if (name == "options") go(Screen::GameOptions);
     else if (name == "update") go(Screen::UpdateOffer);
     else if (name == "saves") go(Screen::Saves);
     else if (name == "help") go(Screen::Help);
@@ -162,7 +163,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
     else if (name == "uninstall") {
-        go(Screen::Settings, 6);
+        go(Screen::Settings, 7);
         Dialog d;
         d.title = "Uninstall?";
         d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -207,6 +208,7 @@ void App::frame() {
         case Screen::Done: draw_done(); break;
         case Screen::Start: draw_start(); break;
         case Screen::Settings: draw_settings(); break;
+        case Screen::GameOptions: draw_game_options(); break;
         case Screen::UpdateOffer: draw_update_offer(); break;
         case Screen::Downloading: draw_downloading(); break;
         case Screen::Saves: draw_saves(); break;
@@ -683,6 +685,27 @@ void App::draw_start() {
     ui_.prompts({{"A", "Select"}});
 }
 
+void App::draw_game_options() {
+    ui_.header("Graphics and sound", "Changes are saved straight away and used the next time the game starts");
+    const auto& rows = b3::game_option_rows();
+    std::vector<Ui::Item> items;
+    for (const auto& r : rows) items.push_back({r.label, b3::option_value_label(pic_, r.key), true, true, r.detail});
+    items.push_back({"Reset colour", "", false, b3::colour_changed(pic_), "Brightness, contrast, colour strength and gamma back to 50"});
+    items.push_back({"Back"});
+    const int n = static_cast<int>(rows.size());
+    auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 62);
+    bool changed = false;
+    if ((a == Ui::Act::Left || a == Ui::Act::Right) && sel_ < n) {
+        b3::step_option(pic_, rows[sel_].key, a == Ui::Act::Right ? 1 : -1);
+        changed = true;
+    } else if (a == Ui::Act::Activate) {
+        if (sel_ == n && b3::colour_changed(pic_)) { b3::reset_colour(pic_); changed = true; }
+        else if (sel_ == n + 1) go(Screen::Settings, 2);
+    } else if (ui_.in().back) go(Screen::Settings, 2);
+    if (changed && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
+    ui_.prompts({{"A", "Change"}, {"B", "Back"}});
+}
+
 void App::draw_settings() {
     ui_.header("Settings", "Changes are saved straight away");
     const auto& ws = b3::widescreen_choices();
@@ -691,6 +714,7 @@ void App::draw_settings() {
     std::vector<Ui::Item> items = {
         {"Picture shape", ws[wi].label, true, true, ws[wi].detail},
         {"Resolution", up[ui].label, true, true, up[ui].detail},
+        {"Graphics and sound", "", false, true, "Sharpening, smoothing, texture filtering, colour and volume"},
         {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
         {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
         {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},
@@ -703,20 +727,21 @@ void App::draw_settings() {
         const int d = a == Ui::Act::Right ? 1 : -1;
         if (sel_ == 0) pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
         else if (sel_ == 1) pic_.upscale = (ui + d + 3) % 3 + 1;
-        else if (sel_ == 2) cfg_.always_show_screen = !cfg_.always_show_screen;
-        else if (sel_ == 3) cfg_.check_updates = !cfg_.check_updates;
-        else if (sel_ == 4) cfg_.debug_mode = !cfg_.debug_mode;
+        else if (sel_ == 3) cfg_.always_show_screen = !cfg_.always_show_screen;
+        else if (sel_ == 4) cfg_.check_updates = !cfg_.check_updates;
+        else if (sel_ == 5) cfg_.debug_mode = !cfg_.debug_mode;
         if (sel_ <= 1 && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
-        if (sel_ >= 2) save_cfg();
+        if (sel_ >= 3 && sel_ <= 5) save_cfg();
     } else if (a == Ui::Act::Activate) {
-        if (sel_ == 5) {
+        if (sel_ == 2) go(Screen::GameOptions);
+        else if (sel_ == 6) {
             Dialog d;
             d.title = "Rebuild the game?";
             d.body = "This runs the build again (60 to 90 minutes if everything has to be compiled). Your saves are backed up first.";
             d.buttons = {"Rebuild", "Cancel"};
             d.on_choice = [this](int i) { if (i == 0) start_install(false); };
             dialog(std::move(d));
-        } else if (sel_ == 6) {
+        } else if (sel_ == 7) {
             Dialog d;
             d.title = "Uninstall?";
             d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -737,7 +762,7 @@ void App::draw_settings() {
                 dialog(std::move(c));
             };
             dialog(std::move(d));
-        } else if (sel_ == 7) go(Screen::Start, 1);
+        } else if (sel_ == 8) go(Screen::Start, 1);
     } else if (ui_.in().back) go(Screen::Start, 1);
     ui_.prompts({{"A", "Change"}, {"B", "Back"}});
 }

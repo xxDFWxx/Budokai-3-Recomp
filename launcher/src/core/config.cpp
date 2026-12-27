@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <sstream>
 
@@ -24,6 +25,71 @@ const std::vector<Choice>& upscale_choices() {
     return c;
 }
 
+const std::vector<OptionRow>& game_option_rows() {
+    static const std::vector<OptionRow> r = {
+        {"sharpen", "Sharpening", "Crisper edges (AMD CAS). Off is the original look"},
+        {"sharpen_strength", "Sharpening strength", "How strong the sharpening is, when it's on"},
+        {"fxaa", "Smooth edges (FXAA)", "Softens jagged edges a little"},
+        {"anisotropic", "Texture filtering", "Sharper floors and walls at an angle"},
+        {"brightness", "Brightness", "50 is the original"},
+        {"contrast", "Contrast", "50 is the original"},
+        {"saturation", "Colour strength", "50 is the original"},
+        {"gamma", "Gamma", "50 is the original"},
+        {"volume", "Volume", "The game's sound, 0 to 100"},
+    };
+    return r;
+}
+
+static int* int_field(PictureSettings& s, const std::string& key) {
+    if (key == "sharpen_strength") return &s.sharpen_strength;
+    if (key == "brightness") return &s.brightness;
+    if (key == "contrast") return &s.contrast;
+    if (key == "saturation") return &s.saturation;
+    if (key == "gamma") return &s.gamma;
+    if (key == "volume") return &s.volume;
+    return nullptr;
+}
+
+std::string option_value_label(const PictureSettings& s, const std::string& key) {
+    if (key == "sharpen") return s.sharpen ? "On" : "Off";
+    if (key == "fxaa") return s.fxaa ? "On" : "Off";
+    if (key == "anisotropic") return s.anisotropic ? std::to_string(s.anisotropic) + "x" : "Off";
+    if (int* v = int_field(const_cast<PictureSettings&>(s), key)) return std::to_string(*v);
+    return "";
+}
+
+void step_option(PictureSettings& s, const std::string& key, int direction) {
+    const int d = direction > 0 ? 1 : -1;
+    if (key == "sharpen") { s.sharpen = !s.sharpen; return; }
+    if (key == "fxaa") { s.fxaa = !s.fxaa; return; }
+    if (key == "anisotropic") {
+        static const int steps[] = {0, 2, 4, 8, 16};
+        int i = 0;
+        while (i < 4 && steps[i] != s.anisotropic) ++i;
+        s.anisotropic = steps[std::clamp(i + d, 0, 4)];
+        return;
+    }
+    if (int* v = int_field(s, key)) {
+        const int step = key == "volume" ? 10 : 5;
+        *v = std::clamp(*v + d * step, 0, 100);
+    }
+}
+
+void reset_colour(PictureSettings& s) { s.brightness = s.contrast = s.saturation = s.gamma = 50; }
+bool colour_changed(const PictureSettings& s) {
+    return s.brightness != 50 || s.contrast != 50 || s.saturation != 50 || s.gamma != 50;
+}
+
+// Same rule as the game's reader: plain decimal digits (at most 3), within 0..100.
+static bool parse_percent(const std::string& v, int* out) {
+    if (v.empty() || v.size() > 3) return false;
+    for (char ch : v) if (ch < '0' || ch > '9') return false;
+    const int n = std::atoi(v.c_str());
+    if (n > 100) return false;
+    *out = n;
+    return true;
+}
+
 static bool valid_ws(const std::string& v) {
     for (const auto& c : widescreen_choices()) if (c.value == v) return true;
     return false;
@@ -42,34 +108,77 @@ PictureSettings parse_picture_settings(const std::string& text) {
     PictureSettings s;
     for (const auto& line : split_lines(text)) {
         std::string key, v = value_of(line, &key);
+        key = lower(key);  // the game reads key names in any case
         if (key == "widescreen" && valid_ws(v)) s.widescreen = v;
         if (key == "upscale" && (v == "1" || v == "2" || v == "3")) s.upscale = v[0] - '0';
+        if (key == "fxaa" && (v == "on" || v == "off")) s.fxaa = v == "on";
+        if (key == "sharpen" && (v == "on" || v == "off")) s.sharpen = v == "on";
+        if (key == "anisotropic") {
+            if (v == "off") s.anisotropic = 0;
+            else if (v == "2" || v == "4" || v == "8" || v == "16") s.anisotropic = std::atoi(v.c_str());
+        }
+        if (int* f = int_field(s, key)) parse_percent(v, f);
     }
     return s;
 }
+
+namespace {
+// The Beta 2 lines: key, the value as written, whether it's the default, and its comment.
+struct Line { std::string key, value; bool is_default; std::string comment; };
+std::vector<Line> beta2_lines(const PictureSettings& s) {
+    return {
+        {"fxaa", s.fxaa ? "on" : "off", !s.fxaa, "off or on: smooths jagged edges"},
+        {"sharpen", s.sharpen ? "on" : "off", !s.sharpen, "off or on: sharper picture (CAS)"},
+        {"sharpen_strength", std::to_string(s.sharpen_strength), s.sharpen_strength == 50, "0 to 100, when sharpen is on"},
+        {"anisotropic", s.anisotropic ? std::to_string(s.anisotropic) : "off", s.anisotropic == 0, "off, 2, 4, 8 or 16: texture filtering"},
+        {"brightness", std::to_string(s.brightness), s.brightness == 50, "0 to 100, 50 is the original"},
+        {"contrast", std::to_string(s.contrast), s.contrast == 50, "0 to 100, 50 is the original"},
+        {"saturation", std::to_string(s.saturation), s.saturation == 50, "0 to 100, 50 is the original"},
+        {"gamma", std::to_string(s.gamma), s.gamma == 50, "0 to 100, 50 is the original"},
+        {"volume", std::to_string(s.volume), s.volume == 100, "0 to 100"},
+    };
+}
+}  // namespace
 
 std::string render_picture_settings(const std::string& old_text, const PictureSettings& s) {
     const std::string ws_line = "widescreen = " + s.widescreen +
                                 "    # 4:3 (original), 16:10 (Steam Deck screen), 16:9 (most TVs/monitors), auto (follows the window)";
     const std::string up_line = "upscale = " + std::to_string(s.upscale) + "    # 1 (PS2 resolution), 2, 3 (sharper)";
+    const std::vector<Line> extra = beta2_lines(s);
+    auto line_of = [](const Line& l) { return l.key + " = " + l.value + "    # " + l.comment; };
+    // Beta 2 keys are only written when they differ from the default, or were already in the file, so a Beta 1 style
+    // file stays as it was until the player changes something.
     if (trim(old_text).empty()) {
-        return "# Budokai 3 recomp settings, written by the launcher on " + now_readable() +
-               ". Change them in the launcher's Settings,\n"
-               "# or edit this file. A Steam launch option wins over this file, e.g.  PS2X_WIDESCREEN=16:9 %command%\n"
-               "# Wide shapes widen the camera; movies stay 4:3 with side bars; health bars, text and menus are stretched sideways for now (known issue).\n" +
-               ws_line + "\n" + up_line + "\n";
+        std::string out = "# Budokai 3 recomp settings, written by the launcher on " + now_readable() +
+                          ". Change them in the launcher's Settings,\n"
+                          "# or edit this file. A Steam launch option wins over this file, e.g.  PS2X_WIDESCREEN=16:9 %command%\n"
+                          "# Wide shapes widen the camera; movies stay 4:3 with side bars; health bars, text and menus are stretched sideways for now (known issue).\n" +
+                          ws_line + "\n" + up_line + "\n";
+        for (const auto& l : extra) if (!l.is_default) out += line_of(l) + "\n";
+        return out;
     }
     std::string out;
     bool have_ws = false, have_up = false;
+    std::vector<bool> have(extra.size(), false);
     for (const auto& line : split_lines(old_text)) {
         std::string key;
         value_of(line, &key);
-        if (key == "widescreen") { out += ws_line + "\n"; have_ws = true; }
-        else if (key == "upscale") { out += up_line + "\n"; have_up = true; }
-        else out += line + "\n";
+        key = lower(key);
+        if (key == "widescreen") { if (!have_ws) out += ws_line + "\n"; have_ws = true; continue; }
+        if (key == "upscale") { if (!have_up) out += up_line + "\n"; have_up = true; continue; }
+        bool handled = false;
+        for (size_t i = 0; i < extra.size(); ++i) {
+            if (key != extra[i].key) continue;
+            if (!have[i]) out += line_of(extra[i]) + "\n";  // one line per key, at the first place it appeared
+            have[i] = true;
+            handled = true;
+        }
+        if (!handled) out += line + "\n";
     }
     if (!have_ws) out += ws_line + "\n";
     if (!have_up) out += up_line + "\n";
+    for (size_t i = 0; i < extra.size(); ++i)
+        if (!have[i] && !extra[i].is_default) out += line_of(extra[i]) + "\n";
     return out;
 }
 

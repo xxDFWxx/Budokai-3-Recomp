@@ -99,6 +99,54 @@ static void test_disc(const fs::path& tmp) {
     CHECK(scan_for_isos({tmp / "scan"}, 1).empty());  // too deep for depth 1
 }
 
+static void test_config_beta2() {
+    // Defaults: nothing new is written, so a Beta 1 style file stays as it was.
+    PictureSettings d;
+    CHECK(!d.fxaa && !d.sharpen && d.sharpen_strength == 50 && d.anisotropic == 0 && !colour_changed(d) && d.volume == 100);
+    const std::string beta1 = "# mine\nwidescreen = 16:10    # c\nupscale = 2    # c\n";
+    PictureSettings s = parse_picture_settings(beta1);
+    CHECK(render_picture_settings(beta1, s).find("fxaa") == std::string::npos);
+    CHECK(render_picture_settings(beta1, s).find("volume") == std::string::npos);
+    // Changed values are written and read back.
+    s.fxaa = true; s.sharpen = true; s.sharpen_strength = 70; s.anisotropic = 8; s.saturation = 60; s.volume = 40;
+    std::string out = render_picture_settings(beta1, s);
+    PictureSettings b = parse_picture_settings(out);
+    CHECK(b.fxaa && b.sharpen && b.sharpen_strength == 70 && b.anisotropic == 8 && b.saturation == 60 && b.volume == 40);
+    CHECK(b.widescreen == "16:10" && b.upscale == 2 && out.find("# mine") != std::string::npos);
+    CHECK(out.find("brightness") == std::string::npos);  // still at default: not written
+    // Back to default: an existing line is kept (with the default value), not removed.
+    s.volume = 100;
+    std::string out2 = render_picture_settings(out, s);
+    CHECK(out2.find("volume = 100") != std::string::npos && parse_picture_settings(out2).volume == 100);
+    // One line per key, even if the file had duplicates or another case.
+    std::string dup = render_picture_settings("Volume = 30\nvolume = 20\nwidescreen = 4:3\nwidescreen = 16:9\n", s);
+    CHECK(dup.find("olume") == dup.rfind("olume") && dup.find("widescreen") == dup.rfind("widescreen"));
+    // Same validation as the game: bad values keep the default.
+    PictureSettings bad = parse_picture_settings("fxaa = ON\nsharpen = yes\nanisotropic = 3\nvolume = 101\ngamma = -5\nbrightness = 0075\ncontrast = 60%\n");
+    CHECK(!bad.fxaa && !bad.sharpen && bad.anisotropic == 0 && bad.volume == 100 && bad.gamma == 50 && bad.brightness == 50 && bad.contrast == 50);
+    CHECK(parse_picture_settings("anisotropic = off\n").anisotropic == 0 && parse_picture_settings("anisotropic = 16\n").anisotropic == 16);
+    CHECK(parse_picture_settings("volume = 0\n").volume == 0 && parse_picture_settings("brightness = 075\n").brightness == 75);
+    CHECK(parse_picture_settings("WIDESCREEN = 16:9\n").widescreen == "16:9");  // key case, like the game
+    // Stepping: clamped, sensible steps.
+    PictureSettings p;
+    step_option(p, "volume", +1); CHECK(p.volume == 100);
+    step_option(p, "volume", -1); CHECK(p.volume == 90);
+    for (int i = 0; i < 20; ++i) step_option(p, "volume", -1);
+    CHECK(p.volume == 0);
+    step_option(p, "brightness", +1); CHECK(p.brightness == 55 && colour_changed(p));
+    reset_colour(p); CHECK(!colour_changed(p));
+    step_option(p, "anisotropic", -1); CHECK(p.anisotropic == 0);
+    step_option(p, "anisotropic", +1); step_option(p, "anisotropic", +1); CHECK(p.anisotropic == 4);
+    for (int i = 0; i < 5; ++i) step_option(p, "anisotropic", +1);
+    CHECK(p.anisotropic == 16);
+    step_option(p, "sharpen", +1); CHECK(p.sharpen); step_option(p, "sharpen", -1); CHECK(!p.sharpen);
+    CHECK(option_value_label(p, "anisotropic") == "16x" && option_value_label(p, "fxaa") == "Off" && option_value_label(p, "volume") == "0");
+    for (const auto& r : game_option_rows()) CHECK(!option_value_label(p, r.key).empty());
+    // A fresh file with changed values includes them.
+    PictureSettings f; f.gamma = 45;
+    CHECK(parse_picture_settings(render_picture_settings("", f)).gamma == 45);
+}
+
 static void test_config() {
     PictureSettings s = parse_picture_settings("# x\nwidescreen = 16:10    # comment\nupscale = 2  # y\n");
     CHECK(s.widescreen == "16:10" && s.upscale == 2);
@@ -336,6 +384,7 @@ int main() {
     test_sha();
     test_disc(tmp);
     test_config();
+    test_config_beta2();
     test_engine();
     test_update();
     test_system();

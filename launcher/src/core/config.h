@@ -13,10 +13,26 @@ namespace fs = std::filesystem;
 struct PictureSettings {
     std::string widescreen = "4:3";  // 4:3, 16:10, 16:9, auto
     int upscale = 1;                 // 1, 2, 3
+    // Beta 2: graphics, colour and sound. Defaults are the original look and full volume. Keys and accepted values
+    // match the game's reader (beta2/graphics/player_settings.cpp).
+    bool fxaa = false;
+    bool sharpen = false;
+    int sharpen_strength = 50;       // 0..100
+    int anisotropic = 0;             // 0 (off), 2, 4, 8, 16
+    int brightness = 50, contrast = 50, saturation = 50, gamma = 50;  // 0..100, 50 = unchanged
+    int volume = 100;                // 0..100
 };
 struct Choice { std::string value, label, detail; };
 const std::vector<Choice>& widescreen_choices();
 const std::vector<Choice>& upscale_choices();
+
+// The "Graphics and sound" screen: one row per value, adjusted with left/right.
+struct OptionRow { std::string key, label, detail; };
+const std::vector<OptionRow>& game_option_rows();
+std::string option_value_label(const PictureSettings& s, const std::string& key);  // e.g. "On", "8x", "60"
+void step_option(PictureSettings& s, const std::string& key, int direction);      // +1 / -1, clamped (no wrap)
+void reset_colour(PictureSettings& s);                                            // brightness..gamma back to 50
+bool colour_changed(const PictureSettings& s);
 
 PictureSettings parse_picture_settings(const std::string& text);
 // Replaces the two values in 'old_text' (keeping comments and other lines), or writes a fresh file if empty.
