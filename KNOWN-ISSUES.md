@@ -5,7 +5,7 @@ Things we know about in this beta. If you hit something that isn't listed here, 
 ## Performance
 
 - **First launch:** the opening movie and the first fight may stutter briefly while graphics are prepared for the first time. Later starts are smooth.
-- **Start of a fight:** most fights begin with a short slowdown, and the music can sound slightly distorted while it lasts. The fight then runs at a steady 60.
+- **Small dips in fights:** most fights begin with a short slowdown, and there can be the odd small dip mid-fight too. They last a few frames at most, and you may hear them as slightly distorted music or sound. The rest of the fight runs at 60. Improving this is the top priority for Beta 2.
 - **Archipelago intro:** the picture can hitch for a moment at the last camera cut before the fight.
 - **Entering the Dragon Universe overworld:** about 10 seconds slightly below 60 (55–58 fps) while the area loads, then a steady 60, widescreen included.
 - **Saving in Dragon Universe:** the game slows down while the green "saving" box is on screen. The save itself is written correctly. Planned for a later beta.
