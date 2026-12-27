@@ -15,7 +15,7 @@ The first beta. It comes with a launcher: no terminal and no container. You stil
 - **Start screen.** Hold **Select** while the game starts (during the splash) for its settings: picture shape (widescreen), resolution and Bug report mode.
 - **Fixed: garbage graphics and a crash after Dragon Universe.** At the start of fights, the game asks the graphics chip to copy the picture back into memory. The alphas sent that copy the wrong way, so leftover data could be drawn as junk and, at worst, crash the game, usually after playing Dragon Universe and then a Duel. alpha-2 has this bug too.
 - **Fixed: giant see-through triangles in fights.** Skid dust was being drawn at the wrong angle and could cover part of the screen for a second or two. alpha-2 has the same mistake.
-- **Side bars only during movies.** In widescreen, the stage select and menus no longer switch to 4:3.
+- **Fixed: side bars staying on after skipping the opening.** In widescreen, skipping the opening movie early could leave 4:3 side bars on the menus and into fights for up to 3 minutes. The bars now end when the opening ends or is skipped, and the stage select stays widescreen.
 
 ### Speed
 
@@ -33,7 +33,7 @@ The main ones (full list in [KNOWN-ISSUES.md](https://github.com/xxDFWxx/Budokai
 
 - A short slowdown at the start of most fights, sometimes with slightly distorted music. Once the fight is going it holds 60.
 - A brief hitch at the last camera cut of the Archipelago intro.
-- If the game is read from an SD card while something else writes a lot to that card (a big copy or a Steam download), the opening movie can stall. Let the copy finish first.
+- If you've moved the game's files to an SD card, a big copy or download to that card can stall the opening movie. Let the copy finish first. A normal install keeps the game on internal storage.
 - In widescreen, if a movie stalls for more than about 1.5 seconds, its side bars can disappear until it carries on.
 
 Found a bug? Turn on **Bug report mode** (hold Select while starting > Settings), play until it happens, and attach the log to an [issue](https://github.com/xxDFWxx/Budokai-3-Recomp/issues/new/choose).
