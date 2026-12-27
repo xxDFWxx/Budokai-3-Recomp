@@ -59,6 +59,13 @@ To stop it checking: Settings > Check for updates > Off.
 Deck controller: A = Cross, B = Circle, X = Square, Y = Triangle, menu button = Start, view button = Select.
 Keyboard: Enter = Start, X = Cross, C = Circle, Z = Square, V = Triangle, arrow keys.
 
+**Back buttons (optional):** the game doesn't use the Deck's four back buttons by itself, but you can give them any button in Steam: in Game Mode, press the Steam button > Controller settings > Edit layout > Back grip buttons. A suggested start:
+- **L4 = Select** (the view button), so you can reach it without moving your thumb.
+- **R4 = Start** (pause).
+- **L5 and R5 = the two face buttons you press most**, so you can use them without letting go of the stick.
+
+This only changes your Steam layout for this game, and **Reset to default** undoes it.
+
 ## Uninstall
 
 Hold Select while starting > Settings > **Uninstall**. You choose whether to keep your saves (kept by default).

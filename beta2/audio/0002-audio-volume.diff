@@ -1,0 +1,34 @@
+diff -ru a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp	2026-12-27 16:41:50.441946519 +0000
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp	2026-12-27 16:41:50.444662235 +0000
+@@ -233,6 +233,22 @@
+     }
+ }
+ 
++namespace
++{
++    // PS2X_VOLUME (settings.txt "volume", handed on by the settings reader): 0..100, default 100. Same rule as the
++    // settings reader: plain decimal digits, at most 3; anything else keeps full volume.
++    float volumeFromEnv()
++    {
++        const char *e = std::getenv("PS2X_VOLUME");
++        int v = 100;
++        if (e && *e && std::strlen(e) <= 3 && std::strspn(e, "0123456789") == std::strlen(e) && std::atoi(e) <= 100)
++            v = std::atoi(e);
++        if (v != 100)
++            std::fprintf(stderr, "[audio] volume %d%%\n", v);
++        return static_cast<float>(v) / 100.0f;
++    }
++}
++
+ struct Spu2AudioOutput::Impl
+ {
+     AudioSync sync = audioSyncFromEnv(); // declared before ring: members initialise in this order
+@@ -259,6 +275,7 @@
+             return;
+         }
+         g_activeRing.store(&ring, std::memory_order_release);
++        SetAudioStreamVolume(stream, volumeFromEnv());
+         SetAudioStreamCallback(stream, &fillHostAudio);
+         PlayAudioStream(stream);
+         started = true;

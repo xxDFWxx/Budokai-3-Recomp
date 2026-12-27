@@ -51,3 +51,7 @@ Applies cleanly to PS2Recomp at the pinned commit (a25c97a). It doesn't touch an
 3. If confirmed: the same fights with `smooth150` and `smooth200`. Log the speed range, underruns and dropped frames, and check the title screen too (clock drift).
 4. xxDFWxx listens to `classic`, `smooth150` and `smooth200` in a couple of fights. Is the music steadier, and does the sound feel late on hits?
 5. Longer term: time-stretching (SoundTouch, as PCSX2) and the dips themselves.
+
+## Volume (0002-audio-volume.diff)
+
+Applies on top of 0001. Reads `PS2X_VOLUME` (settings.txt `volume`, 0–100, default 100, same rules as the settings reader: plain digits, at most 3) and calls raylib's `SetAudioStreamVolume` once the stream exists. Logs `[audio] volume N%` when it isn't 100. Compiles; the parsing is checked on 10 cases (unset, empty, 0, 40, 100, 101, -5, 50%, 075, 0075). For live changes from the quick menu, call `SetAudioStreamVolume` again.
