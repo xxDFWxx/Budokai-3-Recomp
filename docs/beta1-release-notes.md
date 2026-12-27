@@ -31,7 +31,7 @@ Download **budokai3-recomp-beta-1.tar.xz** below and follow the [install guide](
 
 The main ones (full list in [KNOWN-ISSUES.md](https://github.com/xxDFWxx/Budokai-3-Recomp/blob/beta-1/KNOWN-ISSUES.md)):
 
-- A short slowdown at the start of most fights, sometimes with slightly distorted music. Once the fight is going it holds 60.
+- A short slowdown at the start of most fights, and the odd small dip mid-fight, sometimes with slightly distorted music. These are a few frames at most; the rest of the fight holds 60.
 - A brief hitch at the last camera cut of the Archipelago intro.
 - If you've moved the game's files to an SD card, a big copy or download to that card can stall the opening movie. Let the copy finish first. A normal install keeps the game on internal storage.
 - In widescreen, if a movie stalls for more than about 1.5 seconds, its side bars can disappear until it carries on.
