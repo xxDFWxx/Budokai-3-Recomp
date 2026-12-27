@@ -1,0 +1,53 @@
+# Beta 2 prep: the music slowing down during frame dips
+
+Chat-side investigation, 27 Dec 2026. Nothing here is in the game yet.
+
+## What the tester hears (xxDFWxx)
+
+Small dips at the start of fights and the odd one mid-fight, a few frames at most, noticed mostly as the music slowing or sounding slightly distorted.
+
+## Likely cause (from reading the code and a simulation; to confirm on the Deck)
+
+`Spu2FrameRing::pop()` in `ps2xRuntime/src/lib/ps2_audio_stream.cpp` (PS2Recomp, not changed by our runtime patches) keeps about 100 ms of sound queued. Whenever the queue is more than 10% away from that, it changes **playback speed by up to 5%** to catch up, by plain resampling. That changes the **pitch** too. A dip of a few frames empties the queue by that much, so the music plays slower and lower for several seconds. 5% is almost a semitone.
+
+The 5% exists for a reason (the runtime's own comment): the game's emulated 48 kHz sound clock runs a few percent fast or slow against the Deck's, for example fast at the title screen. Any fix must still handle that drift.
+
+## Simulation (sim/)
+
+`sim/sim.cpp` drives the **real** ring code (extracted from the pinned PS2Recomp and linked in) and a parameterised copy, through frame dips and clock drift. The copy matches the real code exactly on all 9 scenarios. Assumptions: the game hands over 800 frames (one 60 fps frame) of sound per completed frame, and the Deck's audio callback takes 480 frames every 10 ms. The real callback size may differ; the Deck should confirm.
+
+Worst playback-speed change (that is, pitch change) after settling. Full table in `sim/results-2026-12-27.txt`:
+
+| Scenario | Now (100 ms) | smooth150 | smooth200 |
+|---|---|---|---|
+| 2 missed frames | 1.99% | 0.21% | 0.12% |
+| 5 missed frames | 4.41% | 1.39% | 0.44% |
+| 57 fps for 2 s | 3.75% | 2.05% | 0.65% |
+| 57.8 fps for 5 s | 4.06% | 3.87% | 2.96% |
+| 10 missed frames | 4.89% (one 108 ms gap) | 4.88% (one 158 ms gap) | 3.70%, no gap |
+| Sound clock 3% fast | 3.46% | 3.57% | 3.31% |
+| 3% slow + 5 missed | 4.79% (one gap) | 4.53% (one gap) | 4.89% (one gap) |
+
+"smooth" = fill the queue fully before playing; within ±50% of the target, change speed by at most 0.5%; beyond that, ramp up to 5% as now. Settings that only used gentle catch-up couldn't keep up with a drifting clock: about 0.4 s of skips or gaps per 17 s (options A–E in the results file). That's why it's two-stage.
+
+**Trade-off:** sound lags the picture by the queue length. That's 100 ms now, 150 or 200 ms with smooth. In a fighting game, 200 ms could feel late on hits. That's xxDFWxx's call by ear.
+
+**What this doesn't fix:** steady clock drift still needs speed (pitch) changes, and long dips still cause some. The proper fix is **time-stretching**: changing speed without changing pitch, as PCSX2 does with the SoundTouch library (LGPL). The other fix is removing the dips themselves.
+
+## The change (0001-audio-two-stage-catch-up.diff)
+
+Applies cleanly to PS2Recomp at the pinned commit (a25c97a). It doesn't touch any file our other patches change.
+
+- `PS2X_AUDIO_SYNC` = `classic` (default, unchanged), `smooth150` or `smooth200`. One line in the log says which.
+- With the default, output is **sample-for-sample identical** to the original ring (checked by hashing 4 scenarios × 30 s of output from both).
+- `smooth200` reproduces the simulation's numbers exactly (`sim/check_patched_ring.cpp`).
+- New `spu2AudioTakeRateExtremes(&lowest, &highest)` for the perf log. In our runtime patch (perf block that prints "audio %.0f/s underruns +%llu dropped +%llu"), add the lowest and highest speed of the window, e.g. `speed 0.956–1.000`. That is the measurement that confirms or rules out this cause in real fights.
+- Compiles (clang, syntax only, -Wall -Wextra) against the runtime's headers and raylib.
+
+## Steps for the Deck
+
+1. Apply the diff, add the speed range to the perf line, build.
+2. **Confirm the cause:** Bug report mode on, fights on World Tournament and Archipelago with `classic`. Does the logged speed drop to around 0.95–0.97 exactly when the music sounds slow? If not, this isn't the cause, so stop and report.
+3. If confirmed: the same fights with `smooth150` and `smooth200`. Log the speed range, underruns and dropped frames, and check the title screen too (clock drift).
+4. xxDFWxx listens to `classic`, `smooth150` and `smooth200` in a couple of fights. Is the music steadier, and does the sound feel late on hits?
+5. Longer term: time-stretching (SoundTouch, as PCSX2) and the dips themselves.

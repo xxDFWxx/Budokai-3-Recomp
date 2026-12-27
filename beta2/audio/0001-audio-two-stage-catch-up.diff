@@ -1,0 +1,157 @@
+diff -ru a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp	2026-12-27 16:08:12.858144577 +0000
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp	2026-12-27 16:08:12.859666540 +0000
+@@ -9,6 +9,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <string>
+ 
+ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size_t maxLatencyFrames, size_t targetLatencyFrames)
+     : m_samples((capacityFrames + 1u) * 2u),
+@@ -19,6 +20,23 @@
+ {
+ }
+ 
++void Spu2FrameRing::setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept
++{
++    m_twoStage = true;
++    m_deadBand = deadBand;
++    m_gentleDev = gentleDev;
++    m_knee = knee;
++    m_strongDev = strongDev;
++    if (fillFirst && m_targetLatency != 0u)
++        m_prebuffer = m_targetLatency;
++}
++
++void Spu2FrameRing::takeRateExtremes(double *lowest, double *highest) noexcept
++{
++    *lowest = m_rateLow.exchange(1.0, std::memory_order_relaxed);
++    *highest = m_rateHigh.exchange(1.0, std::memory_order_relaxed);
++}
++
+ size_t Spu2FrameRing::available() const noexcept
+ {
+     const size_t write = m_writeIndex.load(std::memory_order_acquire);
+@@ -72,9 +90,23 @@
+         constexpr double kMaxDeviation = 0.05;
+         const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
+                                  static_cast<double>(m_targetLatency);
+-        if (deviation > kDeadBand || deviation < -kDeadBand)
++        if (m_twoStage)
++        {
++            const double a = std::fabs(deviation), sign = deviation < 0.0 ? -1.0 : 1.0;
++            if (a > m_deadBand)
++            {
++                const double gentle = std::min(a - m_deadBand, m_knee - m_deadBand) / (m_knee - m_deadBand) * m_gentleDev;
++                const double strong = a > m_knee ? std::min((a - m_knee) / (1.0 - m_knee), 1.0) * (m_strongDev - m_gentleDev) : 0.0;
++                ratio = 1.0 + sign * (gentle + strong);
++            }
++        }
++        else if (deviation > kDeadBand || deviation < -kDeadBand)
+             ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
+     }
++    if (ratio < m_rateLow.load(std::memory_order_relaxed))
++        m_rateLow.store(ratio, std::memory_order_relaxed);
++    if (ratio > m_rateHigh.load(std::memory_order_relaxed))
++        m_rateHigh.store(ratio, std::memory_order_relaxed);
+ 
+     size_t produced = 0u;
+     double phase = (ratio == 1.0) ? 0.0 : m_phase;
+@@ -155,15 +187,57 @@
+     return ring ? ring->underruns() : 0u;
+ }
+ 
++void spu2AudioTakeRateExtremes(double *lowest, double *highest)
++{
++    *lowest = *highest = 1.0;
++    if (Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire))
++        ring->takeRateExtremes(lowest, highest);
++}
++
+ uint64_t spu2AudioLatencyDroppedFrames()
+ {
+     const Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire);
+     return ring ? ring->latencyDroppedFrames() : 0u;
+ }
+ 
++namespace
++{
++    // PS2X_AUDIO_SYNC: "classic" (default, unchanged), "smooth150" or "smooth200" (two-stage catch-up, filled before
++    // playing, 150 or 200 ms of queued sound). Chosen from a simulation of frame dips and clock drift; see
++    // beta2/audio/README.md. Sizes stay within the ring (250 ms) except smooth200, which needs a bigger ring.
++    struct AudioSync
++    {
++        size_t ring, prebuffer, maxLatency, target;
++        bool twoStage;
++    };
++    AudioSync audioSyncFromEnv()
++    {
++        const char *e = std::getenv("PS2X_AUDIO_SYNC");
++        const std::string v = e ? e : "";
++        if (v == "smooth150")
++            return {kSpu2SampleRate * 2u / 5u, kSpu2SampleRate * 3u / 20u, kSpu2SampleRate * 3u / 10u, kSpu2SampleRate * 3u / 20u, true};
++        if (v == "smooth200")
++            return {kSpu2SampleRate / 2u, kSpu2SampleRate / 5u, kSpu2SampleRate * 2u / 5u, kSpu2SampleRate / 5u, true};
++        if (!v.empty() && v != "classic")
++            std::fprintf(stderr, "[audio] PS2X_AUDIO_SYNC=%s is not classic, smooth150 or smooth200: using classic\n", v.c_str());
++        return {kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames, false};
++    }
++    // Applies the two-stage catch-up if chosen, and logs the choice. Returns whether it was applied.
++    bool applyAudioSync(Spu2FrameRing &ring, const AudioSync &s)
++    {
++        if (s.twoStage)
++            ring.setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++        std::fprintf(stderr, "[audio] sync %s: target %zu ms, ring %zu ms\n", s.twoStage ? "two-stage" : "classic",
++                     s.target * 1000u / kSpu2SampleRate, s.ring * 1000u / kSpu2SampleRate);
++        return s.twoStage;
++    }
++}
++
+ struct Spu2AudioOutput::Impl
+ {
+-    Spu2FrameRing ring{kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames};
++    AudioSync sync = audioSyncFromEnv(); // declared before ring: members initialise in this order
++    Spu2FrameRing ring{sync.ring, sync.prebuffer, sync.maxLatency, sync.target};
++    bool twoStage = applyAudioSync(ring, sync);
+     bool started = false;
+     bool unavailable = false;
+ #if !defined(PLATFORM_VITA)
+diff -ru a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.h	2026-12-27 16:08:12.858126720 +0000
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.h	2026-12-27 16:08:12.859615226 +0000
+@@ -26,6 +26,14 @@
+     // Returns the frames produced.
+     size_t pop(int16_t *out, size_t frames);
+ 
++    // Beta 2 (chat prep): optional two-stage catch-up. Within +-knee of the target, playback speed moves by at most
++    // gentleDev (brief frame dips stay nearly inaudible); beyond it, it ramps up to strongDev so a drifting emulated
++    // clock is still caught. With fillFirst, playback (re)starts only once the queue reaches the target. Off by default:
++    // the constructor's behaviour (5% within +-10%) is unchanged until this is called.
++    void setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept;
++    // Lowest and highest playback speed used since the last call (1.0 = normal), for the perf log. Resets on read.
++    void takeRateExtremes(double *lowest, double *highest) noexcept;
++
+     [[nodiscard]] size_t available() const noexcept;
+     [[nodiscard]] uint64_t underruns() const noexcept { return m_underruns.load(std::memory_order_relaxed); }
+     [[nodiscard]] uint64_t latencyDroppedFrames() const noexcept { return m_latencyDroppedFrames.load(std::memory_order_relaxed); }
+@@ -37,6 +45,9 @@
+     size_t m_maxLatency;
+     size_t m_targetLatency;
+     double m_phase = 0.0; // fractional read position for resampling
++    bool m_twoStage = false;
++    double m_deadBand = 0.1, m_gentleDev = 0.05, m_knee = 0.0, m_strongDev = 0.05;
++    std::atomic<double> m_rateLow{1.0}, m_rateHigh{1.0};
+     std::atomic<size_t> m_readIndex{0};
+     std::atomic<size_t> m_writeIndex{0};
+     bool m_starving = true;
+@@ -49,6 +60,9 @@
+ uint64_t spu2AudioPushedFrames();
+ uint64_t spu2AudioUnderruns();
+ uint64_t spu2AudioLatencyDroppedFrames();
++// Lowest and highest playback speed of the active ring since the last call (1.0 = normal; 0.95 = 5% slower, lower
++// pitch). For the perf log; resets on read. Both 1.0 when there is no ring.
++void spu2AudioTakeRateExtremes(double *lowest, double *highest);
+ 
+ // Plays SPU2 output through the host audio device.
+ class Spu2AudioOutput

@@ -1,0 +1,90 @@
+copy matches real code, scenario steady 60         : yes
+copy matches real code, scenario 2 missed frames   : yes
+copy matches real code, scenario 5 missed frames   : yes
+copy matches real code, scenario 57 fps for 2 s    : yes
+copy matches real code, scenario 57.8 fps for 5 s  : yes
+copy matches real code, scenario 10 missed frames  : yes
+copy matches real code, scenario game audio 3% fast: yes
+copy matches real code, scenario game audio 3% slow: yes
+copy matches real code, scenario 3% slow + 5 missed: yes
+
+current (100 ms target, +-10%, up to 5% speed) (latency ~100 ms)
+  steady 60          worst speed change 0.51%, off normal speed    50 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 1.99%, off normal speed  3680 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 4.41%, off normal speed  5530 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 3.75%, off normal speed  6720 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 4.06%, off normal speed  9650 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  10 missed frames   worst speed change 4.89%, off normal speed  4830 ms, silent gaps 1 (108 ms), skipped    0 ms
+  game audio 3% fast worst speed change 3.46%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  game audio 3% slow worst speed change 3.48%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 4.79%, off normal speed 16920 ms, silent gaps 1 ( 86 ms), skipped    0 ms
+A: same buffer, gentle catch-up (+-40%, up to 0.5%) (latency ~100 ms)
+  steady 60          worst speed change 0.22%, off normal speed  1370 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.36%, off normal speed 11650 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 0.46%, off normal speed  8000 ms, silent gaps 1 ( 62 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 0.49%, off normal speed  9430 ms, silent gaps 2 ( 74 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 0.49%, off normal speed 14930 ms, silent gaps 4 (129 ms), skipped    0 ms
+  10 missed frames   worst speed change 0.46%, off normal speed  9090 ms, silent gaps 1 (142 ms), skipped    0 ms
+  game audio 3% fast worst speed change 0.50%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped  430 ms
+  game audio 3% slow worst speed change 0.45%, off normal speed 16550 ms, silent gaps 15 (459 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 0.46%, off normal speed 16450 ms, silent gaps 16 (560 ms), skipped    0 ms
+B: 150 ms target, +-40%, up to 0.5% (latency ~150 ms)
+  steady 60          worst speed change 0.29%, off normal speed  8970 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.37%, off normal speed 16950 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 0.47%, off normal speed 16860 ms, silent gaps 1 ( 51 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 0.47%, off normal speed 16940 ms, silent gaps 2 ( 62 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 0.48%, off normal speed 16870 ms, silent gaps 4 (134 ms), skipped    0 ms
+  10 missed frames   worst speed change 0.47%, off normal speed 16870 ms, silent gaps 1 (131 ms), skipped    0 ms
+  game audio 3% fast worst speed change 0.50%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped  417 ms
+  game audio 3% slow worst speed change 0.47%, off normal speed 16550 ms, silent gaps 15 (452 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 0.49%, off normal speed 16460 ms, silent gaps 16 (550 ms), skipped    0 ms
+C: 150 ms target, +-40%, up to 1% (latency ~150 ms)
+  steady 60          worst speed change 0.46%, off normal speed  1760 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.62%, off normal speed  8260 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 0.96%, off normal speed 10780 ms, silent gaps 1 ( 33 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 1.00%, off normal speed 12210 ms, silent gaps 1 ( 39 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 1.00%, off normal speed 15560 ms, silent gaps 2 ( 72 ms), skipped    0 ms
+  10 missed frames   worst speed change 0.96%, off normal speed 11180 ms, silent gaps 1 (113 ms), skipped    0 ms
+  game audio 3% fast worst speed change 1.00%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped  330 ms
+  game audio 3% slow worst speed change 0.94%, off normal speed 16640 ms, silent gaps 12 (371 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 0.98%, off normal speed 16560 ms, silent gaps 13 (459 ms), skipped    0 ms
+D: 150 ms, fill fully before playing, +-40%, up to 0.5% (latency ~150 ms)
+  steady 60          worst speed change 0.00%, off normal speed     0 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.00%, off normal speed     0 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 0.30%, off normal speed 11130 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 0.35%, off normal speed 13860 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 0.49%, off normal speed  2180 ms, silent gaps 1 (136 ms), skipped    0 ms
+  10 missed frames   worst speed change 0.50%, off normal speed    90 ms, silent gaps 1 (160 ms), skipped    0 ms
+  game audio 3% fast worst speed change 0.50%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped  429 ms
+  game audio 3% slow worst speed change 0.47%, off normal speed  9350 ms, silent gaps 3 (453 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 0.47%, off normal speed  9280 ms, silent gaps 3 (524 ms), skipped    0 ms
+E: 200 ms, fill fully before playing, +-40%, up to 0.5% (latency ~200 ms)
+  steady 60          worst speed change 0.00%, off normal speed     0 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.00%, off normal speed     0 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 0.22%, off normal speed  4330 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 0.26%, off normal speed 10110 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 0.45%, off normal speed 12670 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  10 missed frames   worst speed change 0.43%, off normal speed 14920 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  game audio 3% fast worst speed change 0.50%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped  428 ms
+  game audio 3% slow worst speed change 0.48%, off normal speed  8420 ms, silent gaps 2 (402 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 0.48%, off normal speed  8680 ms, silent gaps 2 (401 ms), skipped    0 ms
+F: 150 ms, fill first, gentle to +-50% (0.5%), strong beyond (to 5%) (latency ~150 ms)
+  steady 60          worst speed change 0.00%, off normal speed     0 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.21%, off normal speed 14990 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 1.39%, off normal speed 14990 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 2.05%, off normal speed 14860 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 3.87%, off normal speed 14470 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  10 missed frames   worst speed change 4.88%, off normal speed   930 ms, silent gaps 1 (158 ms), skipped    0 ms
+  game audio 3% fast worst speed change 3.57%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  game audio 3% slow worst speed change 3.58%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 4.53%, off normal speed 15910 ms, silent gaps 1 (212 ms), skipped    0 ms
+G: 200 ms, fill first, gentle to +-50% (0.5%), strong beyond (to 5%) (latency ~200 ms)
+  steady 60          worst speed change 0.00%, off normal speed     0 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  2 missed frames    worst speed change 0.12%, off normal speed 14980 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  5 missed frames    worst speed change 0.44%, off normal speed 14980 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57 fps for 2 s     worst speed change 0.65%, off normal speed 14730 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  57.8 fps for 5 s   worst speed change 2.96%, off normal speed 14290 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  10 missed frames   worst speed change 3.70%, off normal speed 14980 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  game audio 3% fast worst speed change 3.31%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  game audio 3% slow worst speed change 3.43%, off normal speed 17000 ms, silent gaps 0 (  0 ms), skipped    0 ms
+  3% slow + 5 missed worst speed change 4.89%, off normal speed 15740 ms, silent gaps 1 (247 ms), skipped    0 ms
