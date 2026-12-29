@@ -55,8 +55,21 @@ Applies after the Beta 2 chain: `patches/all-runtime-changes.diff`, `beta2/rumbl
 - **Not tested:** the real game. Unknown until the Deck looks: whether Budokai 3 reads its archives with
   `sceCdRead` (the logs' `sceCdSearchFile` lines suggest so), and whether the archives are standard AFS.
 
+## Launcher (chat, 29 Dec): `0002-launcher-mods-screen.diff`
+
+A patch on beta2-prep's launcher (kept out of the branch itself so Beta 2's launcher doesn't change). Checked: applies to
+a clean checkout, builds, launcher tests 209 of 209 (new: mods list order from enabled.txt, missing mods dropped,
+mod.txt name/author/version, file counts, saving and reloading the order, texture settings in settings.txt).
+
+- Settings gains "Mods and texture packs" (item 5; the items below it shift by one, including the debug uninstall
+  shortcut). Screenshot: `launcher-mods-screen.png` (made-up example mods, no game data).
+- Each mod: its mod.txt name, author, version and file count; A or left/right turns it on or off; X moves an
+  enabled mod earlier ("later wins"). A mod with no files below an archive folder says so (usually unpacked wrong).
+- Texture packs on/off, "Save textures for pack makers", "Open the mods folder", "Open the texture folder" (Desktop
+  Mode; in Game Mode a message gives the path).
+- The list refreshes every few seconds, so a mod copied in shows up without reopening.
+- The launcher passes PS2X_MODS_DIR and PS2X_TEXTURES_DIR to the game (a launch option wins).
+
 ### Still to do for the mod loader
-- Launcher: a Mods screen (list folders in the mods folder with their mod.txt name, on/off, order; writes enabled.txt),
-  and "Open mods folder".
 - The Deck's read-only checks from step 1 above, with the patch applied: a test mod that swaps two entries of one
   archive with each other (so no new data is needed) and a look at the log and the game.

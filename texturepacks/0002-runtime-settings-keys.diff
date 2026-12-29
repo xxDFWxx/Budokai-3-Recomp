@@ -1,0 +1,13 @@
+diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
+index 7f5f1f3..2bdcfd9 100644
+--- a/ps2xRuntime/src/lib/player_settings.cpp
++++ b/ps2xRuntime/src/lib/player_settings.cpp
+@@ -26,6 +26,8 @@ namespace player_settings
+             {"sound_timing", "PS2X_AUDIO_SYNC", "steady", Kind::Choice, {"steady", "low_delay", "smooth200", "smooth150", "classic"}},
+             {"rumble", "PS2X_RUMBLE", "on", Kind::Choice, {"on", "off"}},
+             {"rumble_strength", "PS2X_RUMBLE_STRENGTH", "100", Kind::Range, {}, 0, 100},
++            {"texture_packs", "PS2X_TEXTURE_PACKS", "on", Kind::Choice, {"on", "off"}},
++            {"texture_dump", "PS2X_TEXTURE_DUMP", "off", Kind::Choice, {"off", "on"}},
+         };
+         return k;
+     }

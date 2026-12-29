@@ -33,10 +33,15 @@
 - Whether packs made for other releases (e.g. the original US version, not Greatest Hits) match: hashes are of texture
   data, so maybe, but not checked.
 
+## Settings (chat, 29 Dec, later)
+- `0002-runtime-settings-keys.diff` (runtime, after `modloader/0001-mod-loader-runtime.diff`): `texture_packs = on|off`
+  and `texture_dump = off|on` in settings.txt, handed on as PS2X_TEXTURE_PACKS / PS2X_TEXTURE_DUMP like every other
+  key. Checked with the settings reader's tests plus four new checks (defaults, file values, a bad value, a launch option
+  winning): 176 of 176.
+- The launcher rows are in `modloader/0002-launcher-mods-screen.diff` (one "Mods and texture packs" screen for both).
+  The launcher also tells the game where the folders are (PS2X_MODS_DIR, PS2X_TEXTURES_DIR; a launch option wins).
+
 ## Still to do
-- Settings: `texture_packs` / `texture_dump` keys in settings.txt (runtime's player_settings table, which hands them on
-  as these PS2X_ variables) and launcher rows (Texture packs on/off, "Save textures for pack makers", "Open the
-  texture folder").
 - Deck: build with the patches, start the game with `PS2X_TEXTURE_DUMP=on` for a minute of a fight (check the dumps
   appear and the frame rate), then a hand-made test replacement for one dumped texture.
 - Packs come from their makers. The project never hosts, bundles or links to game-derived art.

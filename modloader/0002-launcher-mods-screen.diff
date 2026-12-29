@@ -1,0 +1,464 @@
+diff --git a/launcher/CMakeLists.txt b/launcher/CMakeLists.txt
+index b3ecb60..b900365 100644
+--- a/launcher/CMakeLists.txt
++++ b/launcher/CMakeLists.txt
+@@ -13,7 +13,8 @@ option(B3L_BUILD_TESTS "Build the core tests" ON)
+ add_library(b3core STATIC
+     src/core/util.cpp src/core/sha256.cpp src/core/disc.cpp src/core/system.cpp src/core/config.cpp
+     src/core/proc.cpp src/core/engine.cpp src/core/json.cpp src/core/update.cpp src/core/saves.cpp
+-    src/core/steam.cpp src/core/shortcuts.cpp src/core/storage.cpp)
++    src/core/steam.cpp src/core/shortcuts.cpp src/core/storage.cpp
++    src/core/mods.cpp)
+ target_include_directories(b3core PUBLIC src)
+ target_compile_options(b3core PRIVATE -Wall -Wextra)
+ 
+diff --git a/launcher/src/core/config.cpp b/launcher/src/core/config.cpp
+index 3bff497..ec05e21 100644
+--- a/launcher/src/core/config.cpp
++++ b/launcher/src/core/config.cpp
+@@ -113,6 +113,8 @@ PictureSettings parse_picture_settings(const std::string& text) {
+         if (key == "fxaa" && (v == "on" || v == "off")) s.fxaa = v == "on";
+         if (key == "sharpen" && (v == "on" || v == "off")) s.sharpen = v == "on";
+         if (key == "rumble" && (v == "on" || v == "off")) s.rumble = v == "on";
++        if (key == "texture_packs" && (v == "on" || v == "off")) s.texture_packs = v == "on";
++        if (key == "texture_dump" && (v == "on" || v == "off")) s.texture_dump = v == "on";
+         if (key == "sound_timing" && (v == "steady" || v == "smooth200")) s.low_delay = false;
+         if (key == "sound_timing" && (v == "low_delay" || v == "classic")) s.low_delay = true;
+         if (int* f = int_field(s, key)) parse_percent(v, f);
+@@ -136,6 +138,8 @@ std::vector<Line> beta2_lines(const PictureSettings& s) {
+         {"sound_timing", s.low_delay ? "low_delay" : "steady", !s.low_delay, "steady (smoothest music) or low_delay (if hits sound late)"},
+         {"rumble", s.rumble ? "on" : "off", s.rumble, "on or off: controller vibration"},
+         {"rumble_strength", std::to_string(s.rumble_strength), s.rumble_strength == 100, "0 to 100, when rumble is on"},
++        {"texture_packs", s.texture_packs ? "on" : "off", s.texture_packs, "on or off: use a texture pack if one is installed"},
++        {"texture_dump", s.texture_dump ? "on" : "off", !s.texture_dump, "off or on: save the game's textures for pack makers (slow)"},
+     };
+ }
+ }  // namespace
+diff --git a/launcher/src/core/config.h b/launcher/src/core/config.h
+index 3e65cbd..2add15a 100644
+--- a/launcher/src/core/config.h
++++ b/launcher/src/core/config.h
+@@ -23,6 +23,9 @@ struct PictureSettings {
+     bool low_delay = false;          // sound_timing: false = steady (200 ms queued), true = low_delay (100 ms, as Beta 1)
+     bool rumble = true;              // vibration on/off
+     int rumble_strength = 100;       // 0..100
++    // Beta 3: texture packs (on: use a pack if one is installed) and saving the game's textures for pack makers.
++    bool texture_packs = true;
++    bool texture_dump = false;
+ };
+ struct Choice { std::string value, label, detail; };
+ const std::vector<Choice>& widescreen_choices();
+diff --git a/launcher/src/core/mods.cpp b/launcher/src/core/mods.cpp
+new file mode 100644
+index 0000000..0e21a29
+--- /dev/null
++++ b/launcher/src/core/mods.cpp
+@@ -0,0 +1,92 @@
++#include "mods.h"
++
++#include <algorithm>
++#include <fstream>
++#include <sstream>
++
++#include "util.h"
++
++namespace b3 {
++fs::path mods_dir() { return data_dir() / "mods"; }
++fs::path textures_dir() { return data_dir() / "textures"; }
++fs::path texture_pack_dir() { return textures_dir() / "SLUS-20998" / "replacements"; }
++
++uint64_t count_files(const fs::path& dir, uint64_t stop_at) {
++    uint64_t n = 0;
++    std::error_code ec;
++    for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
++         !ec && it != fs::recursive_directory_iterator() && n < stop_at; it.increment(ec))
++        if (it->is_regular_file(ec)) ++n;
++    return n;
++}
++
++static void read_mod_txt(const fs::path& f, ModInfo* m) {
++    std::ifstream in(f);
++    std::string line;
++    while (std::getline(in, line)) {
++        if (auto h = line.find('#'); h != std::string::npos) line.resize(h);
++        auto eq = line.find('=');
++        if (eq == std::string::npos) continue;
++        const std::string k = lower(trim(line.substr(0, eq))), v = trim(line.substr(eq + 1));
++        if (k == "name" && !v.empty()) m->name = v;
++        else if (k == "author") m->author = v;
++        else if (k == "version") m->version = v;
++    }
++}
++
++std::vector<ModInfo> list_mods(const fs::path& dir) {
++    std::vector<ModInfo> all;
++    std::error_code ec;
++    for (auto& e : fs::directory_iterator(dir, ec)) {
++        if (!e.is_directory(ec)) continue;
++        ModInfo m;
++        m.folder = e.path().filename().string();
++        if (m.folder.empty() || m.folder[0] == '.') continue;
++        m.name = m.folder;
++        read_mod_txt(e.path() / "mod.txt", &m);
++        // Replacement files are below an archive folder; top-level files (mod.txt, readme) don't count.
++        for (auto& sub : fs::directory_iterator(e.path(), ec))
++            if (sub.is_directory(ec)) m.files += count_files(sub.path());
++        all.push_back(std::move(m));
++    }
++    std::sort(all.begin(), all.end(), [](const ModInfo& a, const ModInfo& b) { return lower(a.name) < lower(b.name); });
++
++    std::vector<ModInfo> out;
++    std::ifstream list(dir / "enabled.txt");
++    std::string line;
++    while (std::getline(list, line)) {
++        if (auto h = line.find('#'); h != std::string::npos) line.resize(h);
++        const std::string name = trim(line);
++        auto it = std::find_if(all.begin(), all.end(), [&](const ModInfo& m) { return m.folder == name; });
++        if (it == all.end()) continue;
++        it->enabled = true;
++        out.push_back(*it);
++        all.erase(it);
++    }
++    out.insert(out.end(), all.begin(), all.end());
++    return out;
++}
++
++std::string enabled_text(const std::vector<ModInfo>& mods) {
++    std::string s =
++        "# Mods that are on, one folder name per line. Later lines win when two mods change the same file.\n"
++        "# Written by the launcher (Settings > Mods and texture packs); you can edit it too.\n";
++    for (const auto& m : mods)
++        if (m.enabled) s += m.folder + "\n";
++    return s;
++}
++
++bool save_enabled(const fs::path& dir, const std::vector<ModInfo>& mods, std::string* err) {
++    std::error_code ec;
++    fs::create_directories(dir, ec);
++    const fs::path tmp = dir / "enabled.txt.new";
++    {
++        std::ofstream out(tmp, std::ios::trunc);
++        out << enabled_text(mods);
++        if (!out) { if (err) *err = "Couldn't write " + tmp.string(); return false; }
++    }
++    fs::rename(tmp, dir / "enabled.txt", ec);
++    if (ec) { if (err) *err = "Couldn't save " + (dir / "enabled.txt").string() + ": " + ec.message(); return false; }
++    return true;
++}
++}  // namespace b3
+diff --git a/launcher/src/core/mods.h b/launcher/src/core/mods.h
+new file mode 100644
+index 0000000..a55e13e
+--- /dev/null
++++ b/launcher/src/core/mods.h
+@@ -0,0 +1,32 @@
++// Beta 3: mods and texture packs, the launcher side. The game's mod loader reads <mods>/enabled.txt (one mod folder
++// per line, in load order, later lines win); this lists the mods folder and writes that file.
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <string>
++#include <vector>
++
++namespace b3 {
++namespace fs = std::filesystem;
++
++fs::path mods_dir();      // data_dir()/mods (handed to the game as PS2X_MODS_DIR)
++fs::path textures_dir();  // data_dir()/textures (PS2X_TEXTURES_DIR); packs go in <it>/SLUS-20998/replacements
++
++struct ModInfo {
++    std::string folder;               // folder name inside the mods folder
++    std::string name, author, version;  // from mod.txt (name falls back to the folder name)
++    bool enabled = false;
++    uint64_t files = 0;               // replacement files inside (not counting top-level files like mod.txt)
++};
++
++// Every mod folder: the enabled ones first, in enabled.txt's order, then the rest alphabetically. Folders named in
++// enabled.txt that don't exist are dropped (and dropped from the file on the next save).
++std::vector<ModInfo> list_mods(const fs::path& dir);
++// enabled.txt's contents for this list (enabled mods in list order).
++std::string enabled_text(const std::vector<ModInfo>& mods);
++// Writes enabled.txt (new file, then renamed over the old one). Creates the mods folder if needed.
++bool save_enabled(const fs::path& dir, const std::vector<ModInfo>& mods, std::string* err);
++// Texture pack folder for the game, and whether any pack files are in it.
++fs::path texture_pack_dir();  // textures_dir()/SLUS-20998/replacements
++uint64_t count_files(const fs::path& dir, uint64_t stop_at = 100000);
++}  // namespace b3
+diff --git a/launcher/src/core/steam.cpp b/launcher/src/core/steam.cpp
+index c20931d..1e3fca4 100644
+--- a/launcher/src/core/steam.cpp
++++ b/launcher/src/core/steam.cpp
+@@ -1,3 +1,4 @@
++#include "mods.h"
+ #include "steam.h"
+ 
+ #include <unistd.h>
+@@ -94,6 +95,9 @@ bool exec_game(bool debug, std::string* err) {
+     if (!fs::exists(run, ec)) { if (err) *err = "The game isn't built yet (game/run.sh is missing)."; return false; }
+     if (chdir(g.c_str()) != 0) { if (err) *err = "Can't open " + g.string(); return false; }
+     if (debug) setenv("B3_DEBUG", "1", 1);
++    // Beta 3: where the game finds mods and texture packs (a Steam launch option still wins).
++    setenv("PS2X_MODS_DIR", mods_dir().c_str(), 0);
++    setenv("PS2X_TEXTURES_DIR", textures_dir().c_str(), 0);
+     const std::string r = run.string();
+     execl("/bin/bash", "bash", r.c_str(), static_cast<char*>(nullptr));
+     if (err) *err = "Couldn't start the game.";
+diff --git a/launcher/src/ui/app.cpp b/launcher/src/ui/app.cpp
+index 3f80862..c7792b3 100644
+--- a/launcher/src/ui/app.cpp
++++ b/launcher/src/ui/app.cpp
+@@ -10,6 +10,7 @@
+ #include <cmath>
+ 
+ #include "core/saves.h"
++#include "core/mods.h"
+ #include "core/steam.h"
+ #include "core/util.h"
+ 
+@@ -186,6 +187,7 @@ void App::debug_screen(const std::string& name) {
+     else if (name == "options") go(Screen::GameOptions);
+     else if (name == "options-end") go(Screen::GameOptions, 10);
+     else if (name == "buildloc") go(Screen::BuildLocation);
++    else if (name == "mods") go(Screen::Mods);
+     else if (name == "update") go(Screen::UpdateOffer);
+     else if (name == "saves") go(Screen::Saves);
+     else if (name == "help") go(Screen::Help);
+@@ -202,7 +204,7 @@ void App::debug_screen(const std::string& name) {
+     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
+     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
+     else if (name == "uninstall") {
+-        go(Screen::Settings, 8);
++        go(Screen::Settings, 9);
+         Dialog d;
+         d.title = "Uninstall?";
+         d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
+@@ -249,6 +251,7 @@ void App::frame() {
+         case Screen::Settings: draw_settings(); break;
+         case Screen::GameOptions: draw_game_options(); break;
+         case Screen::BuildLocation: draw_build_location(); break;
++        case Screen::Mods: draw_mods(); break;
+         case Screen::UpdateOffer: draw_update_offer(); break;
+         case Screen::Downloading: draw_downloading(); break;
+         case Screen::Saves: draw_saves(); break;
+@@ -791,6 +794,79 @@ void App::draw_build_location() {
+     ui_.prompts({{"A", "Select"}, {"B", "Back"}});
+ }
+ 
++void App::draw_mods() {
++    ui_.header("Mods and texture packs", "Changes are used the next time the game starts");
++    static std::vector<b3::ModInfo> mods;
++    static uint64_t pack_files = 0;
++    static int frames = 0;
++    if (frames++ % 180 == 0) {  // look again every few seconds (a mod may have just been copied in)
++        mods = b3::list_mods(b3::mods_dir());
++        pack_files = b3::count_files(b3::texture_pack_dir());
++    }
++    auto save_mods = [this] {
++        std::string err;
++        if (!b3::save_enabled(b3::mods_dir(), mods, &err)) message("Couldn't save the mod list", err);
++    };
++    auto save_pic = [this] {
++        if (fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
++    };
++    std::vector<Ui::Item> items;
++    for (size_t i = 0; i < mods.size(); ++i) {
++        const auto& m = mods[i];
++        std::string note = m.author.empty() ? "" : "by " + m.author;
++        if (!m.version.empty()) note += std::string(note.empty() ? "" : ", ") + "version " + m.version;
++        note += std::string(note.empty() ? "" : ". ") +
++                (m.files == 0 ? "No replacement files found: check the mod's readme for where its files go"
++                              : std::to_string(m.files) + (m.files == 1 ? " file" : " files"));
++        if (m.enabled) note += ". Load order " + std::to_string(i + 1) + " (later wins)";
++        items.push_back({m.name, on_off(m.enabled), true, true, note});
++    }
++    const int n = static_cast<int>(mods.size());
++    if (n == 0)
++        items.push_back({"No mods yet", "", false, false, "Put each mod in its own folder in " + b3::mods_dir().string()});
++    const int first_other = static_cast<int>(items.size());
++    items.push_back({"Texture packs", on_off(pic_.texture_packs), true, true,
++                     pack_files ? std::to_string(pack_files) + " pack files installed"
++                                : "No pack installed. Packs go in " + b3::texture_pack_dir().string()});
++    items.push_back({"Save textures for pack makers", on_off(pic_.texture_dump), true, true,
++                     "Saves every texture the game shows to the texture folder. Slow, many files: leave off to play"});
++    items.push_back({"Open the mods folder", "", false, true, "Desktop Mode only"});
++    items.push_back({"Open the texture folder", "", false, true, "Desktop Mode only"});
++    items.push_back({"Back"});
++    auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 66);
++    auto open_dir = [this](const fs::path& p) {
++        std::error_code ec;
++        fs::create_directories(p, ec);
++        if (!b3::open_external(p.string()))
++            message("Couldn't open the folder", "It's " + p.string() + ". In Game Mode there's nothing to open folders with; "
++                                                   "use Desktop Mode.");
++    };
++    if (sel_ < n && (a == Ui::Act::Left || a == Ui::Act::Right || a == Ui::Act::Activate)) {
++        mods[sel_].enabled = !mods[sel_].enabled;
++        save_mods();
++    } else if (sel_ < n && ui_.in().alt && mods[sel_].enabled && sel_ > 0) {
++        std::swap(mods[sel_], mods[sel_ - 1]);  // load earlier (the one below now wins over it)
++        --sel_;
++        save_mods();
++    } else if (sel_ == first_other && a != Ui::Act::None) {
++        pic_.texture_packs = !pic_.texture_packs;
++        save_pic();
++    } else if (sel_ == first_other + 1 && a != Ui::Act::None) {
++        pic_.texture_dump = !pic_.texture_dump;
++        save_pic();
++    } else if (a == Ui::Act::Activate && sel_ == first_other + 2) {
++        open_dir(b3::mods_dir());
++    } else if (a == Ui::Act::Activate && sel_ == first_other + 3) {
++        open_dir(b3::textures_dir() / "SLUS-20998");
++    } else if ((a == Ui::Act::Activate && sel_ == first_other + 4) || ui_.in().back) {
++        frames = 0;
++        go(Screen::Settings, 4);
++        return;
++    }
++    if (sel_ < n && mods[sel_].enabled && sel_ > 0) ui_.prompts({{"A", "On / Off"}, {"X", "Load earlier"}, {"B", "Back"}});
++    else ui_.prompts({{"A", "Change"}, {"B", "Back"}});
++}
++
+ void App::draw_game_options() {
+     ui_.header("Graphics and sound", "Changes are saved straight away and used the next time the game starts");
+     const auto& rows = b3::game_option_rows();
+@@ -822,6 +898,7 @@ void App::draw_settings() {
+         {"Resolution", up[ui].label, true, true, up[ui].detail},
+         {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, sound and vibration"},
+         {"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"},
++        {"Mods and texture packs", "", false, true, "Turn mods on and off, and texture pack settings"},
+         {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
+         {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
+         {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},
+@@ -834,22 +911,23 @@ void App::draw_settings() {
+         const int d = a == Ui::Act::Right ? 1 : -1;
+         if (sel_ == 0) pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
+         else if (sel_ == 1) pic_.upscale = (ui + d + 3) % 3 + 1;
+-        else if (sel_ == 4) cfg_.always_show_screen = !cfg_.always_show_screen;
+-        else if (sel_ == 5) cfg_.check_updates = !cfg_.check_updates;
+-        else if (sel_ == 6) cfg_.debug_mode = !cfg_.debug_mode;
++        else if (sel_ == 5) cfg_.always_show_screen = !cfg_.always_show_screen;
++        else if (sel_ == 6) cfg_.check_updates = !cfg_.check_updates;
++        else if (sel_ == 7) cfg_.debug_mode = !cfg_.debug_mode;
+         if (sel_ <= 1 && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
+-        if (sel_ >= 4 && sel_ <= 6) save_cfg();
++        if (sel_ >= 5 && sel_ <= 7) save_cfg();
+     } else if (a == Ui::Act::Activate) {
+         if (sel_ == 2) go(Screen::GameOptions);
+         else if (sel_ == 3) { build_location_back_ = Screen::Settings; go(Screen::BuildLocation); }
+-        else if (sel_ == 7) {
++        else if (sel_ == 4) go(Screen::Mods);
++        else if (sel_ == 8) {
+             Dialog d;
+             d.title = "Rebuild the game?";
+             d.body = "This runs the build again (60 to 90 minutes if everything has to be compiled). Your saves are backed up first.";
+             d.buttons = {"Rebuild", "Cancel"};
+             d.on_choice = [this](int i) { if (i == 0) start_install(false); };
+             dialog(std::move(d));
+-        } else if (sel_ == 8) {
++        } else if (sel_ == 9) {
+             Dialog d;
+             d.title = "Uninstall?";
+             d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
+@@ -870,7 +948,7 @@ void App::draw_settings() {
+                 dialog(std::move(c));
+             };
+             dialog(std::move(d));
+-        } else if (sel_ == 9) go(Screen::Start, 1);
++        } else if (sel_ == 10) go(Screen::Start, 1);
+     } else if (ui_.in().back) go(Screen::Start, 1);
+     ui_.prompts({{"A", "Change"}, {"B", "Back"}});
+ }
+diff --git a/launcher/src/ui/app.h b/launcher/src/ui/app.h
+index 841fa5a..917205f 100644
+--- a/launcher/src/ui/app.h
++++ b/launcher/src/ui/app.h
+@@ -20,7 +20,7 @@ enum class Screen {
+     Splash,          // later starts: "hold Select for options", then straight into the game
+     Welcome, ResumeAsk, FindDisc, Browse, Checking, DiscResult, SystemProblems, PickShape, PickRes, Confirm,
+     Installing, InstallFailed, AddToSteam, Done,
+-    Start, Settings, GameOptions, BuildLocation, UpdateOffer, Downloading, Saves, RestoreList, Help, Removed,
++    Start, Settings, GameOptions, BuildLocation, Mods, UpdateOffer, Downloading, Saves, RestoreList, Help, Removed,
+ };
+ 
+ struct Dialog {
+@@ -79,6 +79,7 @@ private:
+     void draw_settings();
+     void draw_game_options();  // Beta 2: graphics, colour and sound
+     void draw_build_location();  // Beta 2: where the build files go
++    void draw_mods();            // Beta 3: mods and texture packs
+     std::string build_location_label() const;
+     Screen build_location_back_ = Screen::Settings;  // where B goes from BuildLocation
+     void draw_update_offer();
+diff --git a/launcher/tests/test_core.cpp b/launcher/tests/test_core.cpp
+index e06c24f..0dd6c85 100644
+--- a/launcher/tests/test_core.cpp
++++ b/launcher/tests/test_core.cpp
+@@ -8,6 +8,7 @@
+ #include <vector>
+ 
+ #include "../src/core/steam.h"
++#include "../src/core/mods.h"
+ #include "../src/core/storage.h"
+ #include "../src/core/config.h"
+ #include "../src/core/disc.h"
+@@ -172,6 +173,53 @@ static void test_storage() {
+     if (!keep.empty()) setenv("B3_WORK", keep.c_str(), 1);
+ }
+ 
++static void test_mods() {
++    const fs::path dir = fs::temp_directory_path() / ("b3-mods-" + std::to_string(getpid()));
++    fs::remove_all(dir);
++    auto file = [](const fs::path& p, const std::string& text) {
++        fs::create_directories(p.parent_path());
++        std::ofstream(p) << text;
++    };
++    file(dir / "alpha" / "mod.txt", "name = Zed's swap\nauthor = someone\nversion = 1.2\n");
++    file(dir / "alpha" / "USR" / "DATA.AFS" / "one.bin", "x");
++    file(dir / "alpha" / "USR" / "DATA.AFS" / "two.bin", "y");
++    file(dir / "beta" / "readme.txt", "not a replacement");
++    file(dir / "gamma" / "USR" / "OTHER.AFS" / "#3", "z");
++    file(dir / "enabled.txt", "# comment\ngamma\nmissing\nalpha\n");
++    fs::create_directories(dir / ".hidden");
++    auto mods = b3::list_mods(dir);
++    CHECK(mods.size() == 3);
++    CHECK(mods[0].folder == "gamma" && mods[0].enabled && mods[0].files == 1);
++    CHECK(mods[1].folder == "alpha" && mods[1].enabled && mods[1].name == "Zed's swap" && mods[1].author == "someone" &&
++          mods[1].version == "1.2" && mods[1].files == 2);
++    CHECK(mods[2].folder == "beta" && !mods[2].enabled && mods[2].files == 0 && mods[2].name == "beta");
++    const std::string t = b3::enabled_text(mods);
++    CHECK(t.find("gamma\nalpha\n") != std::string::npos && t.find("missing") == std::string::npos && t.find("beta") == std::string::npos);
++    mods[2].enabled = true;
++    std::swap(mods[1], mods[2]);  // beta before alpha
++    std::string err;
++    CHECK(b3::save_enabled(dir, mods, &err));
++    auto again = b3::list_mods(dir);
++    CHECK(again.size() == 3 && again[0].folder == "gamma" && again[1].folder == "beta" && again[2].folder == "alpha");
++    CHECK(!fs::exists(dir / "enabled.txt.new"));
++    CHECK(b3::list_mods(dir / "nope").empty());
++    // A fresh mods folder is created when saving.
++    CHECK(b3::save_enabled(dir / "fresh", {}, &err) && fs::exists(dir / "fresh" / "enabled.txt"));
++    fs::remove_all(dir);
++
++    // Texture pack settings in settings.txt: default on / off, written only when changed.
++    b3::PictureSettings p;
++    CHECK(p.texture_packs && !p.texture_dump);
++    CHECK(b3::render_picture_settings("", p).find("texture_") == std::string::npos);
++    p.texture_packs = false;
++    p.texture_dump = true;
++    const std::string txt = b3::render_picture_settings("", p);
++    CHECK(txt.find("texture_packs = off") != std::string::npos && txt.find("texture_dump = on") != std::string::npos);
++    const auto back = b3::parse_picture_settings(txt);
++    CHECK(!back.texture_packs && back.texture_dump);
++    CHECK(b3::texture_pack_dir().string().find("SLUS-20998/replacements") != std::string::npos);
++}
++
+ static void test_uninstall_moved_build() {
+     // Uninstall removes a moved build folder (our own name only) and nothing else on that drive.
+     const fs::path tmp = fs::temp_directory_path() / ("b3-uninst-" + std::to_string(getpid()));
+@@ -517,6 +565,7 @@ int main() {
+     test_config_beta2();
+     test_storage();
+     test_uninstall_moved_build();
++    test_mods();
+     test_engine();
+     test_update();
+     test_system();
