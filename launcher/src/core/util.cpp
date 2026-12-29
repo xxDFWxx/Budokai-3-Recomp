@@ -130,8 +130,13 @@ fs::path game_dir() {
     if (std::string o = env("B3_GAME_DIR"); !o.empty()) return fs::absolute(o);
     return data_dir() / "game";
 }
+namespace {
+fs::path g_build_location;  // set once at start-up from the launcher config
+}
+void set_build_location(const fs::path& root) { g_build_location = root; }
 fs::path work_dir() {
     if (std::string o = env("B3_WORK"); !o.empty()) return fs::absolute(o);
+    if (!g_build_location.empty()) return g_build_location / "budokai3-recomp-build";
     return data_dir() / "work";
 }
 fs::path logs_dir() { return data_dir() / "logs"; }

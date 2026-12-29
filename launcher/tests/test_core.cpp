@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "../src/core/steam.h"
+#include "../src/core/storage.h"
 #include "../src/core/config.h"
 #include "../src/core/disc.h"
 #include "../src/core/engine.h"
@@ -97,6 +99,113 @@ static void test_disc(const fs::path& tmp) {
     auto found = scan_for_isos({tmp / "scan"}, 3);
     CHECK(found.size() == 1 && found[0].path.filename() == "Budokai 3.iso");
     CHECK(scan_for_isos({tmp / "scan"}, 1).empty());  // too deep for depth 1
+}
+
+static void test_storage() {
+    // A Steam Deck: internal ext4, an exFAT-free SD card (ext4, as SteamOS formats it), an exFAT USB drive, a
+    // label with a space, and unrelated mounts.
+    const std::string mounts =
+        "/dev/nvme0n1p8 / ext4 rw 0 0\n"
+        "/dev/nvme0n1p8 /home ext4 rw 0 0\n"
+        "tmpfs /tmp tmpfs rw 0 0\n"
+        "/dev/mmcblk0p1 /run/media/deck/SD_1.5_TB ext4 rw 0 0\n"
+        "/dev/sda1 /run/media/deck/Backup\\040Drive exfat rw 0 0\n"
+        "/dev/sdb1 /run/media/deck/Linux ext4 rw 0 0\n"
+        "/dev/sdc1 /run/media/deck/Locked ext4 ro 0 0\n"
+        "/dev/sdd1 /mnt/elsewhere ext4 rw 0 0\n";
+    auto m = parse_mounts(mounts);
+    CHECK(m.size() == 8 && m[4].dir == "/run/media/deck/Backup Drive" && m[4].fstype == "exfat");
+    auto free_of = [](const fs::path& p) -> uint64_t { return p.string().find("SD_") != std::string::npos ? 200'000'000'000ull : 44'000'000'000ull; };
+    auto writable = [](const fs::path& p) { return p.filename() != "Locked"; };
+    auto opts = storage_options(m, {"/run/media/deck", "/run/media"}, "/home/deck/.local/share/budokai3-recomp", free_of, writable);
+    CHECK(opts.size() == 5);  // internal + 4 drives under /run/media/deck; /mnt/elsewhere isn't a removable drive
+    CHECK(opts[0].kind == "internal" && opts[0].root.empty() && opts[0].fstype == "ext4" && opts[0].usable && opts[0].free_bytes == 44'000'000'000ull);
+    CHECK(opts[1].kind == "sd" && opts[1].label == "SD card (SD_1.5_TB)" && opts[1].usable && opts[1].free_bytes == 200'000'000'000ull);
+    CHECK(opts[1].note.find("stays on internal") != std::string::npos);
+    CHECK(opts[2].kind == "usb" && opts[2].label == "External drive (Backup Drive)" && !opts[2].usable);
+    CHECK(opts[2].note.find("exfat") != std::string::npos && opts[2].note.find("backups") != std::string::npos);
+    CHECK(opts[3].label == "External drive (Linux)" && opts[3].usable);
+    CHECK(opts[4].label == "External drive (Locked)" && !opts[4].usable && opts[4].note == "Can't write to this drive");
+    // A drive too small for the build files is shown but can't be chosen.
+    auto small_free = [](const fs::path&) -> uint64_t { return 165'000'000ull; };
+    auto tiny = storage_options(parse_mounts("/dev/sdb1 /run/media/deck/Tiny ext4 rw 0 0\n"), {"/run/media/deck"}, "/home/deck/x", small_free, writable);
+    CHECK(tiny.size() == 2 && !tiny[1].usable && tiny[1].note.find("Not enough free space") != std::string::npos);
+    auto odd = storage_options(parse_mounts("tmpfs /run/media/deck/RAM tmpfs rw 0 0\n"), {"/run/media/deck"}, "/home/deck/x", free_of, writable);
+    CHECK(odd.size() == 2 && !odd[1].usable && odd[1].note.find("tmpfs drives aren't supported") != std::string::npos);
+    CHECK(build_filesystem_ok("ext4") && build_filesystem_ok("btrfs") && !build_filesystem_ok("exfat") && !build_filesystem_ok("vfat") &&
+          !build_filesystem_ok("fuseblk") && !build_filesystem_ok("ntfs3"));
+    // A drive listed twice (/run/media/<user> and /run/media) appears once.
+    auto twice = storage_options(parse_mounts("/dev/mmcblk0p1 /run/media/mmcblk0p1 ext4 rw 0 0\n"), {"/run/media/deck", "/run/media"},
+                                 "/home/deck/x", free_of, writable);
+    CHECK(twice.size() == 2 && twice[1].label == "SD card (mmcblk0p1)");
+
+    // Space: one drive as before (12 GB in all), split drives checked separately.
+    CHECK(check_space_split(true, 13'000'000'000ull, 13'000'000'000ull, 0, 0).ok);
+    CHECK(!check_space_split(true, 10'000'000'000ull, 10'000'000'000ull, 0, 0).ok);
+    auto split_ok = check_space_split(false, 9'000'000'000ull, 3'000'000'000ull, 0, 0);
+    CHECK(split_ok.ok);
+    auto split_bad = check_space_split(false, 5'000'000'000ull, 1'000'000'000ull, 0, 0);
+    CHECK(!split_bad.ok && split_bad.problems.size() == 2);
+    CHECK(split_bad.problems[0].find("build files") != std::string::npos && split_bad.problems[1].find("internal storage") != std::string::npos);
+    // An interrupted build has already used part of it (at least 2 GB is always asked for).
+    CHECK(check_space_split(false, 2'500'000'000ull, 3'000'000'000ull, 7'000'000'000ull, 0).ok);
+
+    // A chosen drive that's missing or unusable stops the build with a clear message.
+    CHECK(build_location_problem("", opts).empty());
+    CHECK(build_location_problem("/run/media/deck/SD_1.5_TB", opts).empty());
+    CHECK(build_location_problem("/run/media/deck/SD_1.5_TB/", opts).empty());
+    CHECK(build_location_problem("/run/media/deck/Gone", opts).find("isn't connected") != std::string::npos);
+    CHECK(build_location_problem("/run/media/deck/Backup Drive", opts).find("exfat") != std::string::npos);
+
+    // Config and the build folder.
+    LauncherConfig c;
+    CHECK(render_launcher_config(c).find("build_location") == std::string::npos);  // default: not written
+    c.build_location = "/run/media/deck/SD_1.5_TB";
+    CHECK(parse_launcher_config(render_launcher_config(c)).build_location == "/run/media/deck/SD_1.5_TB");
+    const char* saved = std::getenv("B3_WORK");
+    std::string keep = saved ? saved : "";
+    unsetenv("B3_WORK");
+    set_build_location("/run/media/deck/SD_1.5_TB");
+    CHECK(work_dir() == fs::path("/run/media/deck/SD_1.5_TB/budokai3-recomp-build"));
+    set_build_location("");
+    CHECK(work_dir() == data_dir() / "work");
+    if (!keep.empty()) setenv("B3_WORK", keep.c_str(), 1);
+}
+
+static void test_uninstall_moved_build() {
+    // Uninstall removes a moved build folder (our own name only) and nothing else on that drive.
+    const fs::path tmp = fs::temp_directory_path() / ("b3-uninst-" + std::to_string(getpid()));
+    const fs::path data = tmp / "share" / "budokai3-recomp", drive = tmp / "drive";
+    fs::create_directories(data / "game");
+    fs::create_directories(drive / "budokai3-recomp-build" / "obj");
+    std::ofstream(drive / "budokai3-recomp-build" / "obj" / "a.o") << "x";
+    std::ofstream(drive / "my-photos.txt") << "keep me";
+    const char* old_data = std::getenv("B3_DATA_DIR");
+    const std::string keep_data = old_data ? old_data : "";
+    const char* old_work = std::getenv("B3_WORK");
+    const std::string keep_work = old_work ? old_work : "";
+    setenv("B3_DATA_DIR", data.c_str(), 1);
+    unsetenv("B3_WORK");
+    set_build_location(drive);
+    std::string sum, err;
+    const bool ok = uninstall(true, &sum, &err);
+    CHECK(ok);
+    CHECK(!fs::exists(drive / "budokai3-recomp-build"));
+    CHECK(fs::exists(drive / "my-photos.txt"));
+    CHECK(fs::exists(drive));
+    CHECK(sum.find("budokai3-recomp-build") != std::string::npos);
+    // A build location whose folder isn't ours is never removed.
+    fs::create_directories(data / "game");
+    fs::create_directories(drive / "budokai3-recomp-build");
+    setenv("B3_WORK", (drive / "something-else").c_str(), 1);
+    fs::create_directories(drive / "something-else");
+    CHECK(uninstall(true, &sum, &err));
+    CHECK(fs::exists(drive / "something-else"));
+    set_build_location("");
+    if (keep_data.empty()) unsetenv("B3_DATA_DIR"); else setenv("B3_DATA_DIR", keep_data.c_str(), 1);
+    if (keep_work.empty()) unsetenv("B3_WORK"); else setenv("B3_WORK", keep_work.c_str(), 1);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
 }
 
 static void test_config_beta2() {
@@ -394,6 +503,8 @@ int main() {
     test_disc(tmp);
     test_config();
     test_config_beta2();
+    test_storage();
+    test_uninstall_moved_build();
     test_engine();
     test_update();
     test_system();

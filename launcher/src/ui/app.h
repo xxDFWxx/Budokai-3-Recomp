@@ -10,6 +10,7 @@
 #include "core/disc.h"
 #include "core/engine.h"
 #include "core/shortcuts.h"
+#include "core/storage.h"
 #include "core/system.h"
 #include "core/update.h"
 #include "ui.h"
@@ -19,7 +20,7 @@ enum class Screen {
     Splash,          // later starts: "hold Select for options", then straight into the game
     Welcome, ResumeAsk, FindDisc, Browse, Checking, DiscResult, SystemProblems, PickShape, PickRes, Confirm,
     Installing, InstallFailed, AddToSteam, Done,
-    Start, Settings, GameOptions, UpdateOffer, Downloading, Saves, RestoreList, Help, Removed,
+    Start, Settings, GameOptions, BuildLocation, UpdateOffer, Downloading, Saves, RestoreList, Help, Removed,
 };
 
 struct Dialog {
@@ -77,6 +78,9 @@ private:
     void draw_start();
     void draw_settings();
     void draw_game_options();  // Beta 2: graphics, colour and sound
+    void draw_build_location();  // Beta 2: where the build files go
+    std::string build_location_label() const;
+    Screen build_location_back_ = Screen::Settings;  // where B goes from BuildLocation
     void draw_update_offer();
     void draw_downloading();
     void draw_saves();

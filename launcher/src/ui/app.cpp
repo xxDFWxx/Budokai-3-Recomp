@@ -1,5 +1,7 @@
 #include "app.h"
 
+#include <sys/stat.h>
+
 #include <unistd.h>
 
 #include <algorithm>
@@ -33,11 +35,46 @@ uint64_t need_bytes() {
     return used + 2000000000ull >= kNeedBytes ? 2000000000ull : kNeedBytes - used;
 }
 std::string on_off(bool b) { return b ? "On" : "Off"; }
+
+// Device id of the drive holding p (or its nearest existing parent).
+dev_t device_of(fs::path p) {
+    std::error_code ec;
+    while (!p.empty() && !fs::exists(p, ec)) p = p.parent_path();
+    struct stat st{};
+    return !p.empty() && ::stat(p.c_str(), &st) == 0 ? st.st_dev : 0;
+}
+uint64_t free_on(fs::path p) {
+    std::error_code ec;
+    while (!p.empty() && !fs::exists(p, ec)) p = p.parent_path();
+    const auto s = fs::space(p, ec);
+    return ec ? 0 : s.available;
+}
+// CPU and memory from check_system; space per drive (Beta 2: the build files may be on another drive).
+b3::SystemCheck full_system_check(const std::string& build_location) {
+    b3::SystemCheck c = b3::check_system(b3::data_dir(), 0);
+    if (const std::string p = b3::build_location_problem(build_location, b3::storage_options_here()); !p.empty()) {
+        c.space_ok = false;
+        c.problems.push_back(p);
+    } else {
+        const bool same = device_of(b3::work_dir()) == device_of(b3::game_dir());
+        const auto s = b3::check_space_split(same, free_on(b3::work_dir()), free_on(b3::game_dir()), b3::folder_bytes(b3::work_dir()),
+                                             b3::folder_bytes(b3::game_dir() / "disc"));
+        c.free_bytes = free_on(b3::work_dir());
+        c.need_bytes = need_bytes();
+        if (!s.ok) {
+            c.space_ok = false;
+            for (const auto& p2 : s.problems) c.problems.push_back(p2);
+        }
+    }
+    c.ok = c.cpu_ok && c.space_ok && c.memory_ok;
+    return c;
+}
 }  // namespace
 
 // ---------------------------------------------------------------- setup and helpers
 void App::begin() {
     cfg_ = b3::load_launcher_config();
+    b3::set_build_location(cfg_.build_location);
     pic_ = b3::load_picture_settings(b3::game_dir() / "settings.txt");
     if (cfg_.rebuild_pending) {  // program files were just replaced by an update
         start_install(true);
@@ -147,6 +184,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "start") go(Screen::Start);
     else if (name == "settings") go(Screen::Settings);
     else if (name == "options") go(Screen::GameOptions);
+    else if (name == "buildloc") go(Screen::BuildLocation);
     else if (name == "update") go(Screen::UpdateOffer);
     else if (name == "saves") go(Screen::Saves);
     else if (name == "help") go(Screen::Help);
@@ -163,7 +201,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
     else if (name == "uninstall") {
-        go(Screen::Settings, 7);
+        go(Screen::Settings, 8);
         Dialog d;
         d.title = "Uninstall?";
         d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -209,6 +247,7 @@ void App::frame() {
         case Screen::Start: draw_start(); break;
         case Screen::Settings: draw_settings(); break;
         case Screen::GameOptions: draw_game_options(); break;
+        case Screen::BuildLocation: draw_build_location(); break;
         case Screen::UpdateOffer: draw_update_offer(); break;
         case Screen::Downloading: draw_downloading(); break;
         case Screen::Saves: draw_saves(); break;
@@ -398,7 +437,7 @@ void App::draw_checking() {
     if (!ready(check_)) return;
     disc_ = check_.get();
     if (disc_.verdict != b3::DiscVerdict::Supported) { go(Screen::DiscResult); return; }
-    sys_ = b3::check_system(b3::data_dir(), need_bytes());
+    sys_ = full_system_check(cfg_.build_location);
     if (!sys_.ok) { go(Screen::SystemProblems); return; }
     go(Screen::PickShape, index_of(b3::widescreen_choices(), pic_.widescreen));
 }
@@ -419,12 +458,15 @@ void App::draw_system() {
     ui_.header("This machine isn't ready yet", "");
     float y = 170;
     for (const auto& p : sys_.problems) y += ui_.text_wrapped("- " + p, kMenuX, y, kMenuW, 28, col::bad) + 12;
-    std::vector<Ui::Item> items = {{"Check again"}, {"Back"}};
-    auto a = ui_.menu(items, &sel_, kMenuX, std::max(y + 30, 420.0f), 620, 150);
+    std::vector<Ui::Item> items = {{"Check again"}, {"Choose where the build files go", build_location_label()}, {"Back"}};
+    auto a = ui_.menu(items, &sel_, kMenuX, std::max(y + 30, 420.0f), 820, 210);
     if (a == Ui::Act::Activate) {
         if (sel_ == 0) {
-            sys_ = b3::check_system(b3::data_dir(), need_bytes());
+            sys_ = full_system_check(cfg_.build_location);
             if (sys_.ok) go(Screen::PickShape, index_of(b3::widescreen_choices(), pic_.widescreen));
+        } else if (sel_ == 1) {
+            build_location_back_ = Screen::SystemProblems;
+            go(Screen::BuildLocation);
         } else go(Screen::FindDisc);
     } else if (ui_.in().back) go(Screen::FindDisc);
     ui_.prompts({{"A", "Select"}, {"B", "Back"}});
@@ -469,6 +511,11 @@ void App::draw_confirm() {
 // ---------------------------------------------------------------- install
 void App::start_install(bool is_update) {
     install_is_update_ = is_update;
+    // Beta 2: never build into a drive that isn't plugged in (it would become an empty folder under /run/media).
+    if (const std::string p = b3::build_location_problem(cfg_.build_location, b3::storage_options_here()); !p.empty()) {
+        message("Build files drive not available", p, [this] { go(Screen::Start); });
+        return;
+    }
     std::error_code ec;
     fs::create_directories(b3::game_dir(), ec);
     // The launcher asked the picture questions; the setup script keeps an existing settings.txt.
@@ -685,6 +732,64 @@ void App::draw_start() {
     ui_.prompts({{"A", "Select"}});
 }
 
+std::string App::build_location_label() const {
+    if (cfg_.build_location.empty()) return "Internal storage";
+    for (const auto& o : b3::storage_options_here())
+        if (!o.root.empty() && o.root == fs::path(cfg_.build_location)) return o.label;
+    return "Drive not connected";
+}
+
+void App::draw_build_location() {
+    ui_.header("Build files", "Where the build files go (about 8 GB). The game and your saves always stay on internal storage");
+    static std::vector<b3::StorageOption> opts;
+    static int frames = 0;
+    if (frames++ % 120 == 0) opts = b3::storage_options_here();  // refresh every couple of seconds (a card may be plugged in)
+    std::vector<Ui::Item> items;
+    for (const auto& o : opts) {
+        const bool current = o.root.empty() ? cfg_.build_location.empty() : o.root == fs::path(cfg_.build_location);
+        items.push_back({o.label + (current ? "  (current)" : ""), b3::human_size(o.free_bytes) + " free", false, o.usable, o.note});
+    }
+    items.push_back({"Back"});
+    auto back = [this] { go(build_location_back_, build_location_back_ == Screen::Settings ? 3 : 1); };
+    auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 70);
+    if (a == Ui::Act::Activate) {
+        if (sel_ >= static_cast<int>(opts.size())) { back(); return; }
+        const auto& o = opts[sel_];
+        const std::string want = o.root.empty() ? "" : o.root.string();
+        if (!o.usable || want == cfg_.build_location) { if (o.usable) back(); return; }
+        const fs::path old_work = b3::work_dir();
+        const uint64_t old_bytes = b3::folder_bytes(old_work);
+        auto apply = [this, want, back](bool remove_old, const fs::path& old) {
+            cfg_.build_location = want;
+            b3::set_build_location(want);
+            save_cfg();
+            if (remove_old && (old.filename() == "work" || old.filename() == "budokai3-recomp-build")) {
+                std::error_code ec;
+                fs::remove_all(old, ec);
+            }
+            back();
+        };
+        Dialog d;
+        d.title = "Move the build files to " + o.label + "?";
+        d.body = b3::game_installed()
+                     ? "The next update or rebuild will build there from scratch (60 to 90 minutes). Your game keeps working until then."
+                     : "The build will use " + o.label + ".";
+        if (old_bytes > 0) {
+            d.body += "\n\nThe old build files (" + b3::human_size(old_bytes) + ") are in " + old_work.string() + ".";
+            d.buttons = {"Move, and delete the old build files", "Move, keep the old ones for now", "Cancel"};
+            d.on_choice = [apply, old_work](int i) {
+                if (i == 0) apply(true, old_work);
+                else if (i == 1) apply(false, old_work);
+            };
+        } else {
+            d.buttons = {"Move", "Cancel"};
+            d.on_choice = [apply, old_work](int i) { if (i == 0) apply(false, old_work); };
+        }
+        dialog(std::move(d));
+    } else if (ui_.in().back) back();
+    ui_.prompts({{"A", "Select"}, {"B", "Back"}});
+}
+
 void App::draw_game_options() {
     ui_.header("Graphics and sound", "Changes are saved straight away and used the next time the game starts");
     const auto& rows = b3::game_option_rows();
@@ -715,6 +820,7 @@ void App::draw_settings() {
         {"Picture shape", ws[wi].label, true, true, ws[wi].detail},
         {"Resolution", up[ui].label, true, true, up[ui].detail},
         {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, volume and sound timing"},
+        {"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"},
         {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
         {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
         {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},
@@ -727,21 +833,22 @@ void App::draw_settings() {
         const int d = a == Ui::Act::Right ? 1 : -1;
         if (sel_ == 0) pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
         else if (sel_ == 1) pic_.upscale = (ui + d + 3) % 3 + 1;
-        else if (sel_ == 3) cfg_.always_show_screen = !cfg_.always_show_screen;
-        else if (sel_ == 4) cfg_.check_updates = !cfg_.check_updates;
-        else if (sel_ == 5) cfg_.debug_mode = !cfg_.debug_mode;
+        else if (sel_ == 4) cfg_.always_show_screen = !cfg_.always_show_screen;
+        else if (sel_ == 5) cfg_.check_updates = !cfg_.check_updates;
+        else if (sel_ == 6) cfg_.debug_mode = !cfg_.debug_mode;
         if (sel_ <= 1 && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
-        if (sel_ >= 3 && sel_ <= 5) save_cfg();
+        if (sel_ >= 4 && sel_ <= 6) save_cfg();
     } else if (a == Ui::Act::Activate) {
         if (sel_ == 2) go(Screen::GameOptions);
-        else if (sel_ == 6) {
+        else if (sel_ == 3) { build_location_back_ = Screen::Settings; go(Screen::BuildLocation); }
+        else if (sel_ == 7) {
             Dialog d;
             d.title = "Rebuild the game?";
             d.body = "This runs the build again (60 to 90 minutes if everything has to be compiled). Your saves are backed up first.";
             d.buttons = {"Rebuild", "Cancel"};
             d.on_choice = [this](int i) { if (i == 0) start_install(false); };
             dialog(std::move(d));
-        } else if (sel_ == 7) {
+        } else if (sel_ == 8) {
             Dialog d;
             d.title = "Uninstall?";
             d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -762,7 +869,7 @@ void App::draw_settings() {
                 dialog(std::move(c));
             };
             dialog(std::move(d));
-        } else if (sel_ == 8) go(Screen::Start, 1);
+        } else if (sel_ == 9) go(Screen::Start, 1);
     } else if (ui_.in().back) go(Screen::Start, 1);
     ui_.prompts({{"A", "Change"}, {"B", "Back"}});
 }

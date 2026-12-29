@@ -61,10 +61,29 @@ info "CPU ok: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ */
 . /etc/os-release 2>/dev/null || true; info "system: ${PRETTY_NAME:-unknown} ${VERSION_ID:-}"
 miss=(); for c in git curl python3 tar zstd sha256sum cmp diff flock awk nm objcopy strip; do command -v "$c" >/dev/null || miss+=("$c"); done
 [ ${#miss[@]} -eq 0 ] || die "missing system programs: ${miss[*]}." "SteamOS has them all; on another Linux, install them (objcopy and strip are in binutils) and try again."
-mkdir -p "$DISC"; used_mb=$(du -smc "$WORK" "$DISC" | tail -1 | cut -f1); need_mb=$(( NEED_MB - ${used_mb:-0} )); [ "$need_mb" -lt 2000 ] && need_mb=2000
-free_mb=$(df -P -BM "$WORK" | awk 'NR==2 {gsub("M","",$4); print $4}')
-[ "$free_mb" -ge "$need_mb" ] || die "not enough free space: $((free_mb / 1000)) GB free, the build needs about $(( (need_mb + 999) / 1000 )) GB more." "Free some space, then try again. Finished parts are kept."
-info "disk ok: $((free_mb / 1000)) GB free (needs about $(( (need_mb + 999) / 1000 )) GB)"
+mkdir -p "$DISC" "$WORK"
+# Beta 2 "where to build": the build files may be on another drive (the launcher's Settings). They need a Linux
+# filesystem: exFAT, FAT and NTFS can't store permissions or links, and the build would fail part-way.
+work_fs=$(stat -f -c %T "$WORK" 2>/dev/null || echo unknown)
+case "$work_fs" in
+  exfat|msdos|vfat|fat|fuseblk|ntfs|ntfs3) die "the build folder ($WORK) is on a drive formatted as $work_fs, which can't hold build files." "Choose internal storage or a Linux-formatted drive in the launcher's Settings > Build files, then try again." ;;
+esac
+need_left() { local n=$(( $1 - ${2:-0} )); [ "$n" -lt 2000 ] && n=2000; echo "$n"; }
+free_mb_of() { df -P -BM "$1" | awk 'NR==2 {gsub("M","",$4); print $4}'; }
+if [ "$(stat -c %d "$WORK")" = "$(stat -c %d "$GAME")" ]; then
+  used_mb=$(du -smc "$WORK" "$DISC" | tail -1 | cut -f1); need_mb=$(need_left "$NEED_MB" "$used_mb")
+  free_mb=$(free_mb_of "$WORK")
+  [ "$free_mb" -ge "$need_mb" ] || die "not enough free space: $((free_mb / 1000)) GB free, the build needs about $(( (need_mb + 999) / 1000 )) GB more." "Free some space, then try again. Finished parts are kept."
+  info "disk ok: $((free_mb / 1000)) GB free (needs about $(( (need_mb + 999) / 1000 )) GB)"
+else
+  # Build files 7 GB + tools 1.3 GB on the build drive; disc files 2.4 GB + the game 0.5 GB on the game drive.
+  wused=$(du -smc "$WORK" | tail -1 | cut -f1); gused=$(du -smc "$DISC" | tail -1 | cut -f1)
+  wneed=$(need_left 8300 "$wused"); gneed=$(need_left 2900 "$gused")
+  wfree=$(free_mb_of "$WORK"); gfree=$(free_mb_of "$GAME")
+  [ "$wfree" -ge "$wneed" ] || die "not enough free space for the build files ($WORK): $((wfree / 1000)) GB free, they need about $(( (wneed + 999) / 1000 )) GB more." "Free some space there, or choose another place in the launcher's Settings > Build files."
+  [ "$gfree" -ge "$gneed" ] || die "not enough free space for the game ($GAME): $((gfree / 1000)) GB free, it needs about $(( (gneed + 999) / 1000 )) GB more." "Free some space on internal storage, then try again. Finished parts are kept."
+  info "disk ok: build files on $WORK ($((wfree / 1000)) GB free), game on internal storage ($((gfree / 1000)) GB free)"
+fi
 mem_mb=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo); cpus=$(nproc)
 [ "$mem_mb" -ge 3000 ] || die "only $mem_mb MB of memory free; compiling needs at least 3 GB." "Close other programs (browsers, games) and try again."
 # The biggest files (the VU1 programs) take about 3 GB each to compile, so that is what every job is counted as.

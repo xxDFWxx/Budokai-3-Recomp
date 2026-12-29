@@ -31,7 +31,8 @@ fs::path home_dir();
 fs::path program_dir();                             // folder of this executable (B3_PROGRAM_DIR overrides)
 fs::path data_dir();                                // $XDG_DATA_HOME/budokai3-recomp (B3_DATA_DIR overrides)
 fs::path game_dir();                                // data_dir()/game  (B3_GAME_DIR overrides)
-fs::path work_dir();                                // data_dir()/work: build files (B3_WORK overrides)
+fs::path work_dir();                                // data_dir()/work: build files (B3_WORK overrides; else set_build_location)
+void set_build_location(const fs::path& root);      // Beta 2: "" = default; else work_dir() = root/budokai3-recomp-build
 fs::path logs_dir();                                // data_dir()/logs
 fs::path backups_dir();                             // data_dir()/save-backups
 std::string program_version();                      // program_dir()/VERSION, or "dev"

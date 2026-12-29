@@ -150,10 +150,14 @@ bool uninstall(bool keep_saves, std::string* summary, std::string* err) {
     if (cards_have_data() && !backup_saves("uninstall", &backup, err)) return false;
     std::vector<fs::path> remove = {game_dir(), logs_dir(), data / "downloads", data / "update-staging", data / "work"};
     if (!keep_saves) remove.push_back(backups_dir());
+    // Beta 2: build files moved to another drive (Settings > Build files). Only our own folder name is ever removed there.
+    const fs::path moved = work_dir();
+    const bool moved_ok = moved != data / "work" && moved.filename() == "budokai3-recomp-build";
+    if (moved_ok) remove.push_back(moved);
     std::string done;
     for (const auto& p : remove) {
         if (!fs::exists(p, ec)) continue;
-        if (!is_inside(p, data)) continue;
+        if (!is_inside(p, data) && !(moved_ok && p == moved)) continue;
         fs::remove_all(p, ec);
         if (ec) { if (err) *err = "Couldn't remove " + p.string() + ": " + ec.message(); return false; }
         done += "  " + p.string() + "\n";

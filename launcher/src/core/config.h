@@ -51,6 +51,9 @@ struct LauncherConfig {
     int64_t snooze_until = 0;         // ...until this time (unix seconds)
     std::string pending_update_archive;  // downloaded and checked, waiting to be unpacked
     bool rebuild_pending = false;     // program files replaced; install-engine.sh must run again
+    // Beta 2: where the build files go. Empty = the default (inside the data folder on internal storage). Otherwise a
+    // folder on another drive; the build folder is <build_location>/budokai3-recomp-build. The game and saves stay put.
+    std::string build_location;
     std::map<std::string, std::string> extra;
 };
 LauncherConfig parse_launcher_config(const std::string& text);
