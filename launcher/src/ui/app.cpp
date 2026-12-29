@@ -714,7 +714,7 @@ void App::draw_settings() {
     std::vector<Ui::Item> items = {
         {"Picture shape", ws[wi].label, true, true, ws[wi].detail},
         {"Resolution", up[ui].label, true, true, up[ui].detail},
-        {"Graphics and sound", "", false, true, "Sharpening, smoothing, texture filtering, colour and volume"},
+        {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, volume and sound timing"},
         {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
         {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
         {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},

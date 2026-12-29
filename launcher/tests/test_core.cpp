@@ -138,6 +138,19 @@ static void test_config_beta2() {
     step_option(p, "sharpen", +1); CHECK(p.sharpen); step_option(p, "sharpen", -1); CHECK(!p.sharpen);
     CHECK(option_value_label(p, "fxaa") == "Off" && option_value_label(p, "volume") == "0");
     for (const auto& r : game_option_rows()) CHECK(!option_value_label(p, r.key).empty());
+    // Sound timing: steady unless chosen otherwise; both spellings the game takes are understood.
+    PictureSettings t;
+    CHECK(!t.low_delay && option_value_label(t, "sound_timing") == "Steady (default)");
+    CHECK(render_picture_settings(beta1, t).find("sound_timing") == std::string::npos);
+    step_option(t, "sound_timing", +1);
+    CHECK(t.low_delay && option_value_label(t, "sound_timing") == "Low delay");
+    std::string low = render_picture_settings(beta1, t);
+    CHECK(low.find("sound_timing = low_delay") != std::string::npos && parse_picture_settings(low).low_delay);
+    step_option(t, "sound_timing", -1);
+    std::string steady = render_picture_settings(low, t);
+    CHECK(steady.find("sound_timing = steady") != std::string::npos && !parse_picture_settings(steady).low_delay);
+    CHECK(parse_picture_settings("sound_timing = classic\n").low_delay && !parse_picture_settings("sound_timing = smooth200\n").low_delay);
+    CHECK(!parse_picture_settings("sound_timing = fast\n").low_delay);  // bad value: default
     // A fresh file with changed values includes them.
     PictureSettings f; f.gamma = 45;
     CHECK(parse_picture_settings(render_picture_settings("", f)).gamma == 45);

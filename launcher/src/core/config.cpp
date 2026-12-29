@@ -35,6 +35,7 @@ const std::vector<OptionRow>& game_option_rows() {
         {"saturation", "Colour strength", "50 is the original"},
         {"gamma", "Gamma", "50 is the original"},
         {"volume", "Volume", "The game's sound, 0 to 100"},
+        {"sound_timing", "Sound timing", "Steady: smoothest music. Low delay: choose this if hits sound late"},
     };
     return r;
 }
@@ -52,6 +53,7 @@ static int* int_field(PictureSettings& s, const std::string& key) {
 std::string option_value_label(const PictureSettings& s, const std::string& key) {
     if (key == "sharpen") return s.sharpen ? "On" : "Off";
     if (key == "fxaa") return s.fxaa ? "On" : "Off";
+    if (key == "sound_timing") return s.low_delay ? "Low delay" : "Steady (default)";
     if (int* v = int_field(const_cast<PictureSettings&>(s), key)) return std::to_string(*v);
     return "";
 }
@@ -60,6 +62,7 @@ void step_option(PictureSettings& s, const std::string& key, int direction) {
     const int d = direction > 0 ? 1 : -1;
     if (key == "sharpen") { s.sharpen = !s.sharpen; return; }
     if (key == "fxaa") { s.fxaa = !s.fxaa; return; }
+    if (key == "sound_timing") { s.low_delay = !s.low_delay; return; }
     if (int* v = int_field(s, key)) {
         const int step = key == "volume" ? 10 : 5;
         *v = std::clamp(*v + d * step, 0, 100);
@@ -104,6 +107,8 @@ PictureSettings parse_picture_settings(const std::string& text) {
         if (key == "upscale" && (v == "1" || v == "2" || v == "3")) s.upscale = v[0] - '0';
         if (key == "fxaa" && (v == "on" || v == "off")) s.fxaa = v == "on";
         if (key == "sharpen" && (v == "on" || v == "off")) s.sharpen = v == "on";
+        if (key == "sound_timing" && (v == "steady" || v == "smooth200")) s.low_delay = false;
+        if (key == "sound_timing" && (v == "low_delay" || v == "classic")) s.low_delay = true;
         if (int* f = int_field(s, key)) parse_percent(v, f);
     }
     return s;
@@ -122,6 +127,7 @@ std::vector<Line> beta2_lines(const PictureSettings& s) {
         {"saturation", std::to_string(s.saturation), s.saturation == 50, "0 to 100, 50 is the original"},
         {"gamma", std::to_string(s.gamma), s.gamma == 50, "0 to 100, 50 is the original"},
         {"volume", std::to_string(s.volume), s.volume == 100, "0 to 100"},
+        {"sound_timing", s.low_delay ? "low_delay" : "steady", !s.low_delay, "steady (smoothest music) or low_delay (if hits sound late)"},
     };
 }
 }  // namespace

@@ -1215,39 +1215,162 @@ index 3949178..3595e6d 100644
              uint32_t count = 0;
              constexpr uint32_t kTimeout = 0x1000000;
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
-index 6eaafc7..3dd7926 100644
+index 6eaafc7..8699711 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,15 @@
  #include <algorithm>
  #include <cctype>
 +#include <chrono>
++#include <condition_variable>
 +#include <cstdio>
++#include <cstdlib>
++#include <fcntl.h>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <unistd.h>
++#include <vector>
  
  namespace
  {
-@@ -412,6 +414,25 @@ namespace
+@@ -399,6 +409,129 @@ namespace
+         return true;
+     }
+ 
++    // Time the game spends waiting for disc reads: a line per read over one frame (first 200), and, with
++    // PS2X_PERF_REPORT=1, a total about every 5 s in which something was read. Most of a movie's reads are short but
++    // add up, so the first kind of line alone hides the cost.
++    struct DiscReadTimer
++    {
++        using Clock = std::chrono::steady_clock;
++        Clock::time_point start = Clock::now();
++        size_t bytes;
++        explicit DiscReadTimer(size_t n) : bytes(n) {}
++        ~DiscReadTimer()
++        {
++            static int s_notes = 0;
++            static const bool s_report = [] { const char *e = std::getenv("PS2X_PERF_REPORT"); return e && *e == '1'; }();
++            static Clock::time_point s_since = start;
++            static double s_total = 0.0, s_longest = 0.0;
++            static size_t s_reads = 0, s_bytes = 0;
++            const Clock::time_point now = Clock::now();
++            const double ms = std::chrono::duration<double, std::milli>(now - start).count();
++            if (ms > 16.7 && s_notes < 200)
++            {
++                ++s_notes;
++                std::fprintf(stderr, "[disc] slow read: %zu KB took %.0f ms\n", bytes / 1024u, ms);
++            }
++            if (!s_report)
++                return;
++            ++s_reads;
++            s_bytes += bytes;
++            s_total += ms;
++            s_longest = std::max(s_longest, ms);
++            const double seconds = std::chrono::duration<double>(now - s_since).count();
++            if (seconds >= 5.0)
++            {
++                std::fprintf(stderr, "[disc] %.0f s: %zu reads, %.1f MB, game waited %.0f ms, longest %.1f ms\n", seconds, s_reads,
++                             static_cast<double>(s_bytes) / 1048576.0, s_total, s_longest);
++                s_since = now;
++                s_total = s_longest = 0.0;
++                s_reads = s_bytes = 0;
++            }
++        }
++    };
++
++    // Movie read-ahead: a background thread reads the next few MB of the movie, in small steps, so the game thread
++    // finds them in memory instead of waiting for storage. Needed because readHostRange opens the file anew for every
++    // read, which resets the system's own read-ahead. What it reads is thrown away here (the system keeps the file's
++    // pages), so the data the game gets is the same either way. Movies (.SFD) only: asking the system to load ahead for
++    // every file, from the game thread, made fights on an SD card worse (see NOTES.md, round 47 part 4).
++    // PS2X_DISC_AHEAD = MB to stay ahead (default 8, 0 = off).
++    class MovieReadAhead
++    {
++    public:
++        // The game is about to read [offset, offset + bytes) of path.
++        static void onRead(const std::filesystem::path &path, uint64_t offset, size_t bytes)
++        {
++            static const uint64_t s_ahead = [] {
++                const char *e = std::getenv("PS2X_DISC_AHEAD");
++                const long mb = e && *e ? std::atol(e) : 8;
++                return static_cast<uint64_t>(mb < 0 ? 0 : mb > 64 ? 64 : mb) << 20;
++            }();
++            if (s_ahead == 0 || toLowerAscii(path.extension().string()) != ".sfd")
++                return;
++            static MovieReadAhead *const s_reader = new MovieReadAhead(); // never destroyed: its thread runs until exit
++            s_reader->request(path.native(), offset + bytes, s_ahead);
++        }
++
++    private:
++        static constexpr size_t kStep = 256u * 1024u;
++        std::mutex m_mutex;
++        std::condition_variable m_wake;
++        std::string m_path;
++        uint64_t m_at = 0;    // read up to here
++        uint64_t m_until = 0; // read this far
++        bool m_newFile = false;
++
++        MovieReadAhead() { std::thread([this] { run(); }).detach(); }
++
++        void request(const std::string &path, uint64_t end, uint64_t ahead)
++        {
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (path != m_path)
++                {
++                    m_path = path;
++                    m_newFile = true;
++                    m_at = end;
++                }
++                else if (end > m_at || m_at > end + ahead + kStep) // the game overtook us, or jumped back
++                    m_at = end;
++                m_until = end + ahead;
++            }
++            m_wake.notify_one();
++        }
++
++        void run()
++        {
++            std::vector<char> scratch(kStep);
++            int fd = -1;
++            std::unique_lock<std::mutex> lock(m_mutex);
++            for (;;)
++            {
++                m_wake.wait(lock, [this] { return m_newFile || m_at < m_until; });
++                const bool open = m_newFile;
++                const std::string path = open ? m_path : std::string();
++                const uint64_t at = m_at;
++                m_newFile = false;
++                lock.unlock();
++                if (open)
++                {
++                    if (fd >= 0)
++                        ::close(fd);
++                    fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
++                }
++                const ssize_t got = fd >= 0 ? ::pread(fd, scratch.data(), scratch.size(), static_cast<off_t>(at)) : -1;
++                lock.lock();
++                if (m_newFile || m_at != at)
++                    continue; // the game moved on meanwhile
++                if (got <= 0)
++                    m_at = m_until; // end of the file, or unreadable: nothing to do until the next request
++                else
++                    m_at = at + static_cast<uint64_t>(got);
++            }
++        }
++    };
++
+     bool readHostRange(const std::filesystem::path &path, uint64_t offsetBytes, uint8_t *dst, size_t byteCount)
+     {
+         if (!dst)
+@@ -412,6 +545,10 @@ namespace
              return true;
          }
  
 +        // Disc reads run on the game thread, so slow storage holds the whole game up (music slips, late pictures).
-+        // Say so in the log when one takes longer than a frame (first 200 only).
-+        struct SlowReadNote
-+        {
-+            std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-+            size_t bytes;
-+            explicit SlowReadNote(size_t n) : bytes(n) {}
-+            ~SlowReadNote()
-+            {
-+                static int notes = 0;
-+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-+                if (ms > 16.7 && notes < 200)
-+                {
-+                    ++notes;
-+                    std::fprintf(stderr, "[disc] slow read: %zu KB took %.0f ms\n", bytes / 1024u, ms);
-+                }
-+            }
-+        } slowReadNote(byteCount);
++        const DiscReadTimer discReadTimer(byteCount);
++        MovieReadAhead::onRead(path, offsetBytes, byteCount);
 +
          std::memset(dst, 0, byteCount);
          std::ifstream file(path, std::ios::binary);
@@ -2897,10 +3020,10 @@ index c0507c7..2acd51d 100644
  
 diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
 new file mode 100644
-index 0000000..ae51ddf
+index 0000000..c44ec47
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/player_settings.cpp
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,182 @@
 +// Beta 2 prep: the player settings file. See player_settings.h.
 +#include "player_settings.h"
 +
@@ -2926,6 +3049,7 @@ index 0000000..ae51ddf
 +            {"saturation", "PS2X_SATURATION", "50", Kind::Range, {}, 0, 100},
 +            {"gamma", "PS2X_GAMMA", "50", Kind::Range, {}, 0, 100},
 +            {"volume", "PS2X_VOLUME", "100", Kind::Range, {}, 0, 100},
++            {"sound_timing", "PS2X_AUDIO_SYNC", "steady", Kind::Choice, {"steady", "low_delay", "smooth200", "smooth150", "classic"}},
 +        };
 +        return k;
 +    }
@@ -3191,7 +3315,7 @@ index 0000000..251aa39
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
-index 70af41d..c5aa530 100644
+index 70af41d..85f0124 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 @@ -9,6 +9,7 @@
@@ -3279,8 +3403,8 @@ index 70af41d..c5aa530 100644
  
 +namespace
 +{
-+    // PS2X_AUDIO_SYNC: "classic" (default, unchanged), "smooth150" or "smooth200" (two-stage catch-up, filled before
-+    // playing, 150 or 200 ms of queued sound). Chosen from a simulation of frame dips and clock drift; see
++    // PS2X_AUDIO_SYNC (settings.txt "sound_timing"): "steady" = "smooth200" (default since Beta 2), "smooth150", or
++    // "low_delay" = "classic" (Beta 1's 100 ms). The smooth ones: two-stage catch-up, filled before playing, 150 or 200 ms. Chosen from a simulation of frame dips and clock drift; see
 +    // beta2/audio/README.md. Sizes stay within the ring (250 ms) except smooth200, which needs a bigger ring.
 +    struct AudioSync
 +    {
@@ -3291,13 +3415,13 @@ index 70af41d..c5aa530 100644
 +    {
 +        const char *e = std::getenv("PS2X_AUDIO_SYNC");
 +        const std::string v = e ? e : "";
++        if (v == "classic" || v == "low_delay")
++            return {kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames, false};
 +        if (v == "smooth150")
 +            return {kSpu2SampleRate * 2u / 5u, kSpu2SampleRate * 3u / 20u, kSpu2SampleRate * 3u / 10u, kSpu2SampleRate * 3u / 20u, true};
-+        if (v == "smooth200")
-+            return {kSpu2SampleRate / 2u, kSpu2SampleRate / 5u, kSpu2SampleRate * 2u / 5u, kSpu2SampleRate / 5u, true};
-+        if (!v.empty() && v != "classic")
-+            std::fprintf(stderr, "[audio] PS2X_AUDIO_SYNC=%s is not classic, smooth150 or smooth200: using classic\n", v.c_str());
-+        return {kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames, false};
++        if (!v.empty() && v != "steady" && v != "smooth200")
++            std::fprintf(stderr, "[audio] PS2X_AUDIO_SYNC=%s is not steady, low_delay, smooth200, smooth150 or classic: using steady\n", v.c_str());
++        return {kSpu2SampleRate / 2u, kSpu2SampleRate / 5u, kSpu2SampleRate * 2u / 5u, kSpu2SampleRate / 5u, true};
 +    }
 +    // Applies the two-stage catch-up if chosen, and logs the choice. Returns whether it was applied.
 +    bool applyAudioSync(Spu2FrameRing &ring, const AudioSync &s)

@@ -75,4 +75,4 @@ The launcher's Settings screen will need the same keys (writing settings.txt). N
 - `launcher/src/core/config.*`: the new keys, with the same validation as the game. They're written only when changed from the default (or already in the file), so Beta 1 style files stay as they were.
 - Settings has a new **Graphics and sound** page (screenshots in `screenshots/`). 138 of 138 launcher tests passed (141 of 141 on 29 Dec, after dropping anisotropic).
 - The game side is wired in on this branch since 29 Dec, so the page's options work. Not yet tried through the launcher itself.
-- The sound-sync switch (`PS2X_AUDIO_SYNC`, see beta2/audio) is deliberately not in the launcher yet. It's a test switch until xxDFWxx has listened to it.
+- **Sound timing** (29 Dec, after xxDFWxx's listening test): "Steady (default)" or "Low delay", written as `sound_timing = steady` / `low_delay`. The launch option `PS2X_AUDIO_SYNC` still wins and also takes smooth200 (= steady), smooth150 and classic (= low_delay). Launcher tests 150 of 150, settings tests 113 of 113.

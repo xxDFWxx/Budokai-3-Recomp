@@ -85,6 +85,13 @@ int main()
     CHECK(resolved("fxaa = ON\n", {}, "fxaa") == "off"); // values are case-sensitive, as in Beta 1
     CHECK(resolved("anisotropic = 8\nfxaa = on\n", {}, "fxaa") == "on"); // a key that no longer exists is skipped
 
+    // Sound timing.
+    CHECK(resolved("", {}, "sound_timing") == "steady");
+    CHECK(resolved("sound_timing = low_delay\n", {}, "sound_timing") == "low_delay");
+    CHECK(resolved("sound_timing = fast\n", {}, "sound_timing") == "steady");
+    CHECK(resolved("sound_timing = low_delay\n", {{"PS2X_AUDIO_SYNC", "classic"}}, "sound_timing") == "classic"); // launch option wins
+    CHECK(resolved("", {{"PS2X_AUDIO_SYNC", "smooth150"}}, "sound_timing") == "smooth150");
+
     // Invalid line after a valid one keeps the valid one (Beta 1 behaviour); last valid line wins.
     CHECK(resolved("volume = 40\nvolume = loud\n", {}, "volume") == "40");
     CHECK(resolved("volume = 40\nvolume = 70\n", {}, "volume") == "70");

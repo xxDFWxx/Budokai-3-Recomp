@@ -1,6 +1,6 @@
 # Beta 2 prep: the music slowing down during frame dips
 
-Chat-side investigation, 27 Dec 2026. **Since 29 Dec both patches are in `patches/all-runtime-changes.diff`** (defaults = Beta 1: `classic`, volume 100). The two .diff files stay for reference; don't apply them again.
+Chat-side investigation, 27 Dec 2026. **Since 29 Dec both patches are in `patches/all-runtime-changes.diff`** (volume 100; the sound switch's default was `classic` at first and is `smooth200` since the listening test). The two .diff files stay for reference; don't apply them again.
 
 ## Measured on the Deck (29 Dec 2026)
 
@@ -42,7 +42,7 @@ No sound was dropped in any fight run (by the old counter). Not done: listening 
 | After the opening: sound gaps | 5 | 1 | 0 |
 | After the opening: lowest music speed | 0.951 | 0.953 | 0.964 |
 
-By ear: 150 and 200 hard to tell apart, hits not noticeably late. Recommended default: smooth200 (not changed yet, the maintainer decides).
+By ear: 150 and 200 hard to tell apart, hits not noticeably late. smooth200 is the Beta 2 default since 29 Dec ("Sound timing: Steady"); classic stays as "Low delay".
 
 **Opening movie, mains, battery and disc reads (29 Dec).** Desktop Mode, classic, game on the SD card, 95 s of movie per run:
 
@@ -53,6 +53,20 @@ By ear: 150 and 200 hard to tell apart, hits not noticeably late. Recommended de
 | Movie already in memory, battery | 2 | 59.95 / 59.91 | 59.4 / 59.0 | 0 / 0 |
 
 Battery makes no difference here. Reading the movie from the card costs most of the lost time, mostly in reads shorter than the 16.7 ms that `[disc] slow read` reports. The processor stayed at 2.4 GHz in all eight runs. Not tested: battery in Game Mode, and the fight dips with cold and warm files.
+
+**Movie read-ahead (29 Dec, in the runtime patch).** The game opens the movie file anew for every read and waits for it, so the system never reads ahead. A background thread now keeps the next 8 MB of the movie (`.SFD` only) in memory; `PS2X_DISC_AHEAD=0` turns it off. Hidden runs on mains, classic sound, 3 runs each; average speed and sound gaps:
+
+| | Before, from storage | After, from storage | Already in memory (before / after) |
+|---|---|---|---|
+| Opening, internal storage | 56.70, gaps 95 / 91 / 98 | 59.87, gaps 0 / 0 / 0 | 59.88 / 59.84 |
+| Opening, SD card | 59.40, gaps 1 / 1 / 2 | 59.80, gaps 0 / 0 / 0 | 59.87 / 59.81 |
+| Fight start, internal storage | 59.66, gaps 4 / 4 / 9 | 59.75, gaps 3 / 3 / 3 | 59.88 / 59.91 |
+| Fight start, SD card (5 runs before) | 59.84, gaps 2 / 0 / 0 / 3 / 2 | 59.76, gaps 4 / 4 / 2 | 59.83 / 59.83 |
+
+- Internal storage was the slow one: each read of about 260 KB took up to 17 ms. That matches the tester's slow opening of 27 Dec (57.0, 78 gaps).
+- First try, asking the system to load ahead (`posix_fadvise`) from the game thread for every file read in sequence: as good on internal storage (59.87, 0 gaps), but worse on the SD card (opening 3 / 3 / 4 gaps; fight start 59.41, 9 / 7 / 7 gaps). Dropped.
+- Fights are not changed by this. Their start dips even with all files in memory, so that is not a storage problem; reading from internal storage adds a little to it.
+- The log now totals the waiting: `[disc] 5 s: 20 reads, 5.0 MB, game waited 5 ms, longest 0.4 ms`.
 
 **Volume:** recorded loudness at 100 / 40 / 0 = 4601 / 1844 / 0 (0.40 of full at 40). `volume = 40` in settings.txt gives the same (1845).
 
@@ -92,7 +106,7 @@ Worst playback-speed change (that is, pitch change) after settling. Full table i
 
 Applies cleanly to PS2Recomp at the pinned commit (a25c97a). It doesn't touch any file our other patches change.
 
-- `PS2X_AUDIO_SYNC` = `classic` (default, unchanged), `smooth150` or `smooth200`. One line in the log says which.
+- `PS2X_AUDIO_SYNC` = `classic` (the default in this diff; the game now defaults to `smooth200`), `smooth150` or `smooth200`. One line in the log says which.
 - With the default, output is **sample-for-sample identical** to the original ring (checked by hashing 4 scenarios × 30 s of output from both).
 - `smooth200` reproduces the simulation's numbers exactly (`sim/check_patched_ring.cpp`).
 - New `spu2AudioTakeRateExtremes(&lowest, &highest)` for the perf log. In our runtime patch (perf block that prints "audio %.0f/s underruns +%llu dropped +%llu"), add the lowest and highest speed of the window, e.g. `speed 0.956–1.000`. That is the measurement that confirms or rules out this cause in real fights.
