@@ -1,0 +1,749 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index fb7779b..be3bc91 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -389,6 +389,8 @@ add_library(ps2_runtime STATIC
+     src/lib/host/quickmenu_combo.cpp
+     src/lib/host/quickmenu_panel.cpp
+     src/lib/host/quickmenu_ui.cpp
++    src/lib/host/afs_overlay.cpp
++    src/lib/host/mod_loader.cpp
+     src/lib/gs/ps2_gs_memory.cpp
+     src/lib/gs/gs_frontend.cpp
+     src/lib/gs/gs_cpu_backend.cpp
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index 8699711..aeb2b29 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1,3 +1,4 @@
++#include "../../../host/mod_loader.h"
+ #include <algorithm>
+ #include <cctype>
+ #include <chrono>
+@@ -396,11 +397,18 @@ namespace
+             return false;
+         }
+ 
++        // Beta 3 mod loader: an archive with replaced entries may grow; the game sees the new size, and its sectors
++        // are reserved so appended data can't overlap the next file.
++        uint64_t servedBytes = sizeBytes;
++        uint64_t modded = 0;
++        if (mod_loader::prepareFile(normalizeCdPathNoPrefix(ps2Path), path, sizeBytes, &modded))
++            servedBytes = modded;
++
+         CdFileEntry entry;
+         entry.hostPath = path;
+-        entry.sizeBytes = static_cast<uint32_t>(std::min<uint64_t>(sizeBytes, 0xFFFFFFFFu));
++        entry.sizeBytes = static_cast<uint32_t>(std::min<uint64_t>(servedBytes, 0xFFFFFFFFu));
+         entry.baseLbn = g_nextPseudoLbn;
+-        entry.sectors = sectorsForBytes(sizeBytes);
++        entry.sectors = sectorsForBytes(servedBytes);
+ 
+         g_nextPseudoLbn += entry.sectors + 1;
+         g_cdFilesByKey.emplace(key, entry);
+@@ -547,6 +555,12 @@ namespace
+ 
+         // Disc reads run on the game thread, so slow storage holds the whole game up (music slips, late pictures).
+         const DiscReadTimer discReadTimer(byteCount);
++        bool modOk = false;
++        if (mod_loader::read(path, offsetBytes, dst, byteCount, &modOk)) // Beta 3: an archive with mods
++        {
++            g_lastCdError = modOk ? 0 : -1;
++            return modOk;
++        }
+         MovieReadAhead::onRead(path, offsetBytes, byteCount);
+ 
+         std::memset(dst, 0, byteCount);
+diff --git a/ps2xRuntime/src/lib/host/afs_overlay.cpp b/ps2xRuntime/src/lib/host/afs_overlay.cpp
+new file mode 100644
+index 0000000..6669f29
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/afs_overlay.cpp
+@@ -0,0 +1,157 @@
++#include "afs_overlay.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstring>
++
++namespace b3mod {
++namespace {
++constexpr uint32_t kSector = 2048;
++constexpr uint32_t kNameEntry = 48;  // name[32] + six uint16 date fields + uint32 size
++uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
++uint64_t round_up(uint64_t v) { return (v + kSector - 1) / kSector * kSector; }
++std::string lower(std::string s) {
++    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    return s;
++}
++}  // namespace
++
++bool parse_afs(const ReadFn& read, uint64_t file_size, std::vector<AfsEntry>* entries, std::string* err) {
++    auto fail = [&](const char* m) { if (err) *err = m; return false; };
++    uint8_t h[8];
++    if (file_size < 16 || !read(0, 8, h)) return fail("too small to be an AFS archive");
++    if (std::memcmp(h, "AFS\0", 4) != 0) return fail("not an AFS archive");
++    const uint32_t count = le32(h + 4);
++    if (count == 0 || count > 1000000 || 8ull + count * 8ull + 8 > file_size) return fail("bad entry count");
++    std::vector<uint8_t> t(count * 8u + 8u);
++    if (!read(8, static_cast<uint32_t>(t.size()), t.data())) return fail("can't read the entry table");
++    entries->assign(count, {});
++    for (uint32_t i = 0; i < count; i++) {
++        (*entries)[i].offset = le32(&t[i * 8]);
++        (*entries)[i].size = le32(&t[i * 8 + 4]);
++        if (uint64_t((*entries)[i].offset) + (*entries)[i].size > file_size) return fail("an entry runs past the end of the file");
++    }
++    // The name table pointer usually follows the entry table; some archives keep it just before the first entry.
++    uint32_t noff = le32(&t[count * 8]), nsize = le32(&t[count * 8 + 4]);
++    if (noff == 0 && (*entries)[0].offset >= 8) {
++        uint8_t p[8];
++        if (read((*entries)[0].offset - 8, 8, p)) { noff = le32(p); nsize = le32(p + 4); }
++    }
++    if (noff && nsize >= count * kNameEntry && uint64_t(noff) + nsize <= file_size) {
++        std::vector<uint8_t> n(count * kNameEntry);
++        if (read(noff, static_cast<uint32_t>(n.size()), n.data())) {
++            for (uint32_t i = 0; i < count; i++) {
++                const char* s = reinterpret_cast<const char*>(&n[i * kNameEntry]);
++                (*entries)[i].name.assign(s, strnlen(s, 32));
++            }
++        }
++    }
++    return true;
++}
++
++bool AfsOverlay::open(const ReadFn& read, uint64_t file_size, std::string* err, uint64_t appended_base) {
++    base_ = read;
++    file_size_ = file_size;
++    if (!parse_afs(read, file_size, &entries_, err)) return false;
++    toc_pos_ = 8;
++    names_ptr_pos_ = 8 + uint64_t(entries_.size()) * 8;
++    uint8_t p[8] = {};
++    read(names_ptr_pos_, 8, p);
++    names_off_ = le32(p);
++    names_size_ = le32(p + 4);
++    if (names_off_ == 0 && entries_[0].offset >= 8) {
++        names_ptr_pos_ = entries_[0].offset - 8;
++        read(names_ptr_pos_, 8, p);
++        names_off_ = le32(p);
++        names_size_ = le32(p + 4);
++    }
++    if (names_off_ + names_size_ > file_size_) names_off_ = names_size_ = 0;
++    appended_base_ = appended_base ? round_up(appended_base) : round_up(file_size);
++    if (appended_base_ < round_up(file_size)) { if (err) *err = "appended data must go past the end of the archive"; return false; }
++    virtual_size_ = file_size_;
++    repl_.clear();
++    placed_.clear();
++    patched_.clear();
++    built_ = false;
++    return true;
++}
++
++int AfsOverlay::find(const std::string& name) const {
++    const std::string n = lower(name);
++    for (size_t i = 0; i < entries_.size(); i++)
++        if (!entries_[i].name.empty() && lower(entries_[i].name) == n) return static_cast<int>(i);
++    return -1;
++}
++
++bool AfsOverlay::replace(int index, std::vector<uint8_t> data, std::string* err) {
++    if (index < 0 || index >= static_cast<int>(entries_.size())) { if (err) *err = "no such entry"; return false; }
++    if (data.size() > 0xFFFFFFFFull) { if (err) *err = "replacement too big"; return false; }
++    repl_[index] = std::move(data);
++    built_ = false;
++    return true;
++}
++
++bool AfsOverlay::replace(const std::string& name, std::vector<uint8_t> data, std::string* err) {
++    const int i = find(name);
++    if (i < 0) { if (err) *err = "the archive has no entry named " + name; return false; }
++    return replace(i, std::move(data), err);
++}
++
++bool AfsOverlay::build(std::string* err) {
++    placed_.clear();
++    patched_.clear();
++    uint64_t next = appended_base_;
++    auto put32 = [&](uint64_t at, uint32_t v) { for (int b = 0; b < 4; b++) patched_[at + b] = uint8_t(v >> (8 * b)); };
++    for (auto& [idx, data] : repl_) {
++        const AfsEntry& e = entries_[idx];
++        const uint64_t slot = round_up(std::max<uint64_t>(e.size, 1));
++        uint64_t start, slot_end;
++        if (data.size() <= slot) {
++            start = e.offset;  // fits: in place; the whole old slot is covered, so no old bytes show through
++            slot_end = start + slot;
++        } else {
++            start = next;
++            next = round_up(next + data.size());
++            if (start > 0xFFFFFFFFull || next > 0xFFFFFFFFull + 1ull) {
++                if (err) *err = "replacements don't fit in a 4 GB archive offset range";
++                return false;
++            }
++            slot_end = next;
++        }
++        placed_.push_back({start, data, slot_end});
++        put32(toc_pos_ + uint64_t(idx) * 8, static_cast<uint32_t>(start));
++        put32(toc_pos_ + uint64_t(idx) * 8 + 4, static_cast<uint32_t>(data.size()));
++        if (names_off_ && names_size_ >= entries_.size() * uint64_t(kNameEntry))
++            put32(names_off_ + uint64_t(idx) * kNameEntry + 44, static_cast<uint32_t>(data.size()));
++    }
++    // Two in-place replacements can't overlap (their slots are separate entries); appended ones are laid out in turn.
++    virtual_size_ = std::max<uint64_t>(file_size_, next == appended_base_ ? file_size_ : next);
++    built_ = true;
++    return true;
++}
++
++bool AfsOverlay::read(uint64_t offset, uint32_t len, uint8_t* out) const {
++    if (!built_ && !repl_.empty()) return false;  // build() first
++    if (offset + len > virtual_size_) return false;
++    // Start from the original where it exists (zeros past its end), then splice replacements and patched bytes in.
++    if (offset < file_size_) {
++        const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(len, file_size_ - offset));
++        if (!base_(offset, n, out)) return false;
++        if (n < len) std::memset(out + n, 0, len - n);
++    } else {
++        std::memset(out, 0, len);
++    }
++    const uint64_t end = offset + len;
++    for (const auto& p : placed_) {
++        if (p.slot_end <= offset || p.start >= end) continue;
++        // inside this replacement's slot: its data, zeros after it (the game reads 'size' bytes)
++        const uint64_t a = std::max(offset, p.start), b = std::min(end, p.slot_end);
++        for (uint64_t o = a; o < b; o++) {
++            const uint64_t k = o - p.start;
++            out[o - offset] = k < p.data.size() ? p.data[k] : 0;
++        }
++    }
++    for (auto it = patched_.lower_bound(offset); it != patched_.end() && it->first < end; ++it) out[it->first - offset] = it->second;
++    return true;
++}
++}  // namespace b3mod
+diff --git a/ps2xRuntime/src/lib/host/afs_overlay.h b/ps2xRuntime/src/lib/host/afs_overlay.h
+new file mode 100644
+index 0000000..0f517fa
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/afs_overlay.h
+@@ -0,0 +1,62 @@
++// Mod loader core (Beta 3+ prep): serve replacement files in place of entries in the game's AFS archives, without
++// changing the player's disc files. The game reads an archive's table of contents (TOC), then reads entries by
++// offset; this overlay answers those reads with a patched TOC and the replacement data.
++//
++// Works at the level of "bytes at an offset inside one archive file". The runtime calls read() for any read that
++// falls inside a registered archive (it knows which file a read is for, or maps the disc sector to it).
++//
++// Learned from the general idea of Burst Limit Recompiled's virtual archive; no code copied (its repo has no licence).
++#pragma once
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace b3mod {
++struct AfsEntry {
++    uint32_t offset = 0, size = 0;
++    std::string name;  // from the name table, if the archive has one
++};
++
++// Reads 'len' bytes at 'offset' of the original archive into 'out'. Returns false past the end or on error.
++using ReadFn = std::function<bool(uint64_t offset, uint32_t len, uint8_t* out)>;
++
++// Parses an AFS archive's header, entry table and (if present) name table.
++bool parse_afs(const ReadFn& read, uint64_t file_size, std::vector<AfsEntry>* entries, std::string* err);
++
++class AfsOverlay {
++public:
++    // 'appended_base': where data that doesn't fit its original slot goes, as an offset inside the archive.
++    //   0 = just past the end of the original file (right when the runtime reads by file);
++    //   a runtime that reads by disc sector from one image must pass an offset past the end of the disc instead,
++    //   so appended data can't collide with the next file on the disc.
++    bool open(const ReadFn& read, uint64_t file_size, std::string* err, uint64_t appended_base = 0);
++    const std::vector<AfsEntry>& entries() const { return entries_; }
++    int find(const std::string& name) const;  // entry index by name (case-insensitive), -1 if none
++
++    // Queue a replacement. Data that fits the original slot (rounded up to 2048 bytes) is served in place;
++    // bigger data is appended. Replacing the same entry again overrides the earlier one (later mods win).
++    bool replace(int index, std::vector<uint8_t> data, std::string* err);
++    bool replace(const std::string& name, std::vector<uint8_t> data, std::string* err);
++    bool build(std::string* err);  // lays out appended data and patches the TOC; call after all replace()
++
++    // The virtual archive: original bytes, with the patched TOC and replacement data spliced in.
++    bool read(uint64_t offset, uint32_t len, uint8_t* out) const;
++    uint64_t virtual_size() const { return virtual_size_; }
++    size_t replacement_count() const { return repl_.size(); }
++
++private:
++    struct Placed { uint64_t start; std::vector<uint8_t> data; uint64_t slot_end; };
++    ReadFn base_;
++    uint64_t file_size_ = 0, appended_base_ = 0, virtual_size_ = 0;
++    std::vector<AfsEntry> entries_;
++    uint64_t toc_pos_ = 0;        // where the entry table starts (8)
++    uint64_t names_ptr_pos_ = 0;  // where the name-table pointer is stored
++    uint64_t names_off_ = 0, names_size_ = 0;
++    std::map<int, std::vector<uint8_t>> repl_;
++    std::vector<Placed> placed_;
++    std::map<uint64_t, uint8_t> patched_;  // patched TOC/name-table bytes by offset (small)
++    bool built_ = false;
++};
++}  // namespace b3mod
+diff --git a/ps2xRuntime/src/lib/host/mod_loader.cpp b/ps2xRuntime/src/lib/host/mod_loader.cpp
+new file mode 100644
+index 0000000..b80eede
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/mod_loader.cpp
+@@ -0,0 +1,282 @@
++// Beta 3 prep: the mod loader's runtime side (see mod_loader.h).
++#include "mod_loader.h"
++
++#include "afs_overlay.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <vector>
++
++namespace fs = std::filesystem;
++
++namespace mod_loader
++{
++    namespace
++    {
++        struct Replacement
++        {
++            std::string mod;     // folder name, for the log
++            fs::path file;       // the replacement data
++            std::string entry;   // entry name, or "#<index>"
++        };
++
++        struct State
++        {
++            bool scanned = false;
++            bool off = false;
++            // archive path key (lower case, '/') -> replacements in load order
++            std::map<std::string, std::vector<Replacement>> byArchive;
++            // host path string -> overlay
++            std::map<std::string, std::unique_ptr<b3mod::AfsOverlay>> overlays;
++        };
++
++        std::mutex g_mutex;
++        State g_state;
++
++        std::string lower(std::string s)
++        {
++            for (char &c : s)
++                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++            return s;
++        }
++
++        std::string trim(const std::string &s)
++        {
++            const auto b = s.find_first_not_of(" \t\r");
++            if (b == std::string::npos)
++                return "";
++            return s.substr(b, s.find_last_not_of(" \t\r") - b + 1);
++        }
++
++        // "\USR\DATA_CMN.AFS;1" or "usr/data_cmn.afs" -> "usr/data_cmn.afs"
++        std::string archiveKey(std::string p)
++        {
++            std::replace(p.begin(), p.end(), '\\', '/');
++            if (const auto semi = p.find(';'); semi != std::string::npos)
++                p.resize(semi);
++            while (!p.empty() && p.front() == '/')
++                p.erase(p.begin());
++            if (p.rfind("cdrom0:", 0) == 0)
++                p = p.substr(7);
++            while (!p.empty() && p.front() == '/')
++                p.erase(p.begin());
++            return lower(p);
++        }
++
++        fs::path modsDir()
++        {
++            if (const char *e = std::getenv("PS2X_MODS_DIR"); e && *e)
++                return e;
++            if (const char *x = std::getenv("XDG_DATA_HOME"); x && *x)
++                return fs::path(x) / "budokai3-recomp" / "mods";
++            if (const char *h = std::getenv("HOME"); h && *h)
++                return fs::path(h) / ".local" / "share" / "budokai3-recomp" / "mods";
++            return {};
++        }
++
++        void scanLocked()
++        {
++            if (g_state.scanned)
++                return;
++            g_state.scanned = true;
++            if (const char *v = std::getenv("PS2X_MODS"); v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0))
++            {
++                g_state.off = true;
++                std::fprintf(stderr, "[mods] off (PS2X_MODS=off)\n");
++                return;
++            }
++            const fs::path dir = modsDir();
++            std::ifstream list(dir / "enabled.txt");
++            if (dir.empty() || !list)
++                return; // no mods: say nothing, the usual case
++            std::string line;
++            int mods = 0;
++            while (std::getline(list, line))
++            {
++                if (const auto h = line.find('#'); h != std::string::npos)
++                    line.resize(h);
++                const std::string name = trim(line);
++                if (name.empty())
++                    continue;
++                if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos || name == "." ||
++                    name == "..")
++                {
++                    std::fprintf(stderr, "[mods] enabled.txt: \"%s\" is not a folder name; skipped\n", name.c_str());
++                    continue;
++                }
++                const fs::path modDir = dir / name;
++                std::error_code ec;
++                if (!fs::is_directory(modDir, ec))
++                {
++                    std::fprintf(stderr, "[mods] enabled.txt: no folder \"%s\" in %s; skipped\n", name.c_str(),
++                                 dir.string().c_str());
++                    continue;
++                }
++                ++mods;
++                // Every file below the mod folder, except mod.txt and other top-level files: the last path part is
++                // the entry, the rest is the archive's path on the disc.
++                for (auto it = fs::recursive_directory_iterator(modDir, fs::directory_options::skip_permission_denied, ec);
++                     !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
++                {
++                    if (!it->is_regular_file(ec))
++                        continue;
++                    const fs::path rel = fs::relative(it->path(), modDir, ec);
++                    if (ec || !rel.has_parent_path() || rel.parent_path().empty())
++                        continue; // top-level files (mod.txt, readme) aren't replacements
++                    g_state.byArchive[archiveKey(rel.parent_path().generic_string())].push_back(
++                        Replacement{name, it->path(), rel.filename().string()});
++                }
++            }
++            std::fprintf(stderr, "[mods] %d mod(s) on from %s, %zu archive(s) affected\n", mods, dir.string().c_str(),
++                         g_state.byArchive.size());
++        }
++
++        bool readFile(const fs::path &p, std::vector<uint8_t> *out)
++        {
++            std::ifstream in(p, std::ios::binary);
++            if (!in)
++                return false;
++            in.seekg(0, std::ios::end);
++            const std::streamoff n = in.tellg();
++            if (n < 0 || n > (256ll << 20)) // over 256 MB is surely a mistake
++                return false;
++            in.seekg(0);
++            out->resize(static_cast<size_t>(n));
++            in.read(reinterpret_cast<char *>(out->data()), n);
++            return static_cast<bool>(in) || n == 0;
++        }
++
++        // "#12" or "#12.bin" -> 12; anything else -> -1
++        int entryIndex(const std::string &entry)
++        {
++            if (entry.size() < 2 || entry[0] != '#')
++                return -1;
++            size_t i = 1;
++            long n = 0;
++            while (i < entry.size() && std::isdigit(static_cast<unsigned char>(entry[i])) && n < 1000000)
++                n = n * 10 + (entry[i++] - '0');
++            if (i == 1 || (i < entry.size() && entry[i] != '.'))
++                return -1;
++            return static_cast<int>(n);
++        }
++    }
++
++    bool prepareFile(const std::string &relativePath, const fs::path &hostPath, uint64_t fileSize, uint64_t *virtualSize)
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        scanLocked();
++        if (g_state.off)
++            return false;
++        const auto it = g_state.byArchive.find(archiveKey(relativePath));
++        if (it == g_state.byArchive.end())
++            return false;
++        const std::string hostKey = hostPath.string();
++        if (auto existing = g_state.overlays.find(hostKey); existing != g_state.overlays.end())
++        {
++            *virtualSize = existing->second->virtual_size();
++            return true;
++        }
++
++        const fs::path src = hostPath;
++        b3mod::ReadFn readOriginal = [src](uint64_t offset, uint32_t len, uint8_t *out) {
++            std::ifstream in(src, std::ios::binary);
++            if (!in)
++                return false;
++            in.seekg(static_cast<std::streamoff>(offset));
++            in.read(reinterpret_cast<char *>(out), len);
++            return static_cast<bool>(in);
++        };
++        auto overlay = std::make_unique<b3mod::AfsOverlay>();
++        std::string err;
++        if (!overlay->open(readOriginal, fileSize, &err))
++        {
++            std::fprintf(stderr, "[mods] %s: not an archive the mod loader understands (%s); its mods are ignored\n",
++                         relativePath.c_str(), err.c_str());
++            return false;
++        }
++        int applied = 0;
++        for (const Replacement &r : it->second)
++        {
++            std::vector<uint8_t> data;
++            if (!readFile(r.file, &data))
++            {
++                std::fprintf(stderr, "[mods] %s: couldn't read %s; skipped\n", r.mod.c_str(), r.file.string().c_str());
++                continue;
++            }
++            const int index = entryIndex(r.entry);
++            const bool ok = index >= 0 ? overlay->replace(index, std::move(data), &err)
++                                       : overlay->replace(r.entry, std::move(data), &err);
++            if (!ok)
++            {
++                std::fprintf(stderr, "[mods] %s: %s entry \"%s\" not replaced (%s)\n", r.mod.c_str(),
++                             relativePath.c_str(), r.entry.c_str(), err.c_str());
++                continue;
++            }
++            ++applied;
++            std::fprintf(stderr, "[mods] %s: %s entry \"%s\" replaced\n", r.mod.c_str(), relativePath.c_str(),
++                         r.entry.c_str());
++        }
++        if (applied == 0 || !overlay->build(&err))
++        {
++            if (applied > 0)
++                std::fprintf(stderr, "[mods] %s: couldn't lay out the replacements (%s); its mods are ignored\n",
++                             relativePath.c_str(), err.c_str());
++            return false;
++        }
++        *virtualSize = overlay->virtual_size();
++        if (*virtualSize != fileSize)
++            std::fprintf(stderr, "[mods] %s grows from %llu to %llu bytes\n", relativePath.c_str(),
++                         static_cast<unsigned long long>(fileSize), static_cast<unsigned long long>(*virtualSize));
++        g_state.overlays.emplace(hostKey, std::move(overlay));
++        return true;
++    }
++
++    bool read(const fs::path &hostPath, uint64_t offset, uint8_t *dst, size_t bytes, bool *ok)
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        if (g_state.overlays.empty())
++            return false;
++        const auto it = g_state.overlays.find(hostPath.string());
++        if (it == g_state.overlays.end())
++            return false;
++        std::memset(dst, 0, bytes);
++        // The game reads whole sectors, so a read can run past the virtual end: serve what exists, zeros after.
++        const uint64_t size = it->second->virtual_size();
++        const uint64_t avail = offset >= size ? 0 : std::min<uint64_t>(bytes, size - offset);
++        *ok = avail == 0 || it->second->read(offset, static_cast<uint32_t>(avail), dst);
++        return true;
++    }
++
++    void noteOpenedByName(const fs::path &hostPath, const fs::path &cdRoot, const char *route)
++    {
++        if (cdRoot.empty())
++            return;
++        std::error_code ec;
++        const fs::path rel = fs::relative(hostPath, cdRoot, ec);
++        if (ec || rel.empty() || rel.native().rfind("..", 0) == 0)
++            return;
++        std::lock_guard<std::mutex> lock(g_mutex);
++        scanLocked();
++        if (g_state.off || g_state.byArchive.find(archiveKey(rel.generic_string())) == g_state.byArchive.end())
++            return;
++        static std::map<std::string, bool> s_warned;
++        if (s_warned[rel.generic_string()])
++            return;
++        s_warned[rel.generic_string()] = true;
++        std::fprintf(stderr, "[mods] WARNING: %s was opened through %s, which the mod loader doesn't cover yet: its mods "
++                             "may not show (please report this)\n", rel.generic_string().c_str(), route);
++    }
++
++    void resetForTests()
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_state = State{};
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/mod_loader.h b/ps2xRuntime/src/lib/host/mod_loader.h
+new file mode 100644
+index 0000000..fa8afe1
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/mod_loader.h
+@@ -0,0 +1,35 @@
++// Beta 3 prep: the mod loader's runtime side. Serves replacement files for entries in the game's AFS archives through
++// b3mod::AfsOverlay, without changing the player's disc files.
++//
++// Mods folder: PS2X_MODS_DIR, else $XDG_DATA_HOME/budokai3-recomp/mods, else ~/.local/share/budokai3-recomp/mods.
++//   <mods>/enabled.txt            which mods are on, one folder name per line, in load order (later lines win).
++//                                 No file, or an empty one, means no mods. '#' starts a comment.
++//   <mods>/<mod>/mod.txt           name = ..., author = ..., version = ... (for the launcher; optional here)
++//   <mods>/<mod>/<archive path>/<entry>
++//       <archive path> is the archive's path on the disc, e.g. USR/DATA_CMN.AFS (folders as on the disc, any case).
++//       <entry> is the entry's name in the archive's name table (any case), or #<index> for archives without names
++//       (e.g. "#12" or "#12.bin": the 13th entry).
++// PS2X_MODS=off turns the mod loader off whatever enabled.txt says.
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <string>
++
++namespace mod_loader
++{
++    // Called when the game first looks up a disc file. relativePath: the file's path inside the disc folder ('/' or
++    // '\', any case). If any enabled mod replaces entries in it, builds the overlay and returns true with the size the
++    // game should see (the archive may grow when a replacement doesn't fit its slot).
++    bool prepareFile(const std::string &relativePath, const std::filesystem::path &hostPath, uint64_t fileSize,
++                     uint64_t *virtualSize);
++
++    // For every disc read: true if hostPath has an overlay (then 'ok' says whether the read succeeded).
++    bool read(const std::filesystem::path &hostPath, uint64_t offset, uint8_t *dst, size_t bytes, bool *ok);
++
++    // Diagnostic for the other ways a game can open a disc file (EE file I/O, IOP host files), which don't go through
++    // the overlay yet: logs once per archive if an enabled mod replaces entries in it, so the gap shows up in reports.
++    void noteOpenedByName(const std::filesystem::path &hostPath, const std::filesystem::path &cdRoot, const char *route);
++
++    // Testing: forget everything (mods folder is read again on the next prepareFile).
++    void resetForTests();
++}
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+index f467699..7fe15a5 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -1,3 +1,4 @@
++#include "host/mod_loader.h"
+ #include "ps2_iop_host.h"
+ 
+ #include "ps2_runtime.h"
+@@ -312,6 +313,7 @@ uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+     }
+ 
+     const std::filesystem::path hostPath{std::string(path)};
++    mod_loader::noteOpenedByName(hostPath, PS2Runtime::getIoPaths().cdRoot, "IOP file I/O"); // Beta 3 diagnostic
+ #if defined(_WIN32)
+     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
+ #else
+diff --git a/ps2xRuntime/src/lib/ps2_vfs.cpp b/ps2xRuntime/src/lib/ps2_vfs.cpp
+index aff25e6..5d18633 100644
+--- a/ps2xRuntime/src/lib/ps2_vfs.cpp
++++ b/ps2xRuntime/src/lib/ps2_vfs.cpp
+@@ -1,3 +1,4 @@
++#include "host/mod_loader.h"
+ #include "runtime/ps2_vfs.h"
+ 
+ #include "runtime/ps2_memory.h"
+@@ -176,6 +177,7 @@ int32_t PS2Vfs::open(std::string_view path, uint32_t flags, const PS2VfsMounts &
+         std::filesystem::path hostPath;
+         if (!resolveHostPath(path, mounts, hostPath))
+             return -1;
++        mod_loader::noteOpenedByName(hostPath, mounts.cdRoot, "EE file I/O"); // Beta 3 mod loader diagnostic
+ 
+         std::error_code existsError;
+         const bool exists = std::filesystem::exists(hostPath, existsError);
+diff --git a/ps2xTest/src/ps2_runtime_io_tests.cpp b/ps2xTest/src/ps2_runtime_io_tests.cpp
+index 63ea0ac..568f592 100644
+--- a/ps2xTest/src/ps2_runtime_io_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_io_tests.cpp
+@@ -2,9 +2,11 @@
+ #include "ps2_runtime.h"
+ #include "ps2_syscalls.h"
+ #include "ps2_stubs.h"
++#include "host/mod_loader.h"
+ 
+ #include <filesystem>
+ #include <fstream>
++#include <iterator>
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -723,6 +725,82 @@ void register_ps2_runtime_io_tests()
+                      "sceCdSearchFile should assign a pseudo LSN for the resolved host file");
+         });
+ 
++        tc.Run("mod loader serves replaced AFS entries through sceCdSearchFile and sceCdRead", [](TestCase &t)
++        {
++            TestContext test;
++            auto put32 = [](std::vector<uint8_t> &b, size_t at, uint32_t v)
++            { for (int i = 0; i < 4; ++i) b[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
++            // A made-up archive (no game data): 2 entries, "one.bin" 100 bytes at 0x800, "two.bin" 10 bytes at
++            // 0x1000, name table at 0x1800.
++            std::vector<uint8_t> afs(0x2000, 0);
++            std::memcpy(afs.data(), "AFS\0", 4);
++            put32(afs, 4, 2);
++            put32(afs, 8, 0x800); put32(afs, 12, 100);
++            put32(afs, 16, 0x1000); put32(afs, 20, 10);
++            put32(afs, 24, 0x1800); put32(afs, 28, 2 * 48);
++            std::memset(afs.data() + 0x800, 'A', 100);
++            std::memset(afs.data() + 0x1000, 'B', 10);
++            std::memcpy(afs.data() + 0x1800, "one.bin", 7); put32(afs, 0x1800 + 44, 100);
++            std::memcpy(afs.data() + 0x1800 + 48, "two.bin", 7); put32(afs, 0x1800 + 48 + 44, 10);
++            std::filesystem::create_directories(test.paths.cdRoot / "usr");
++            {
++                std::ofstream out(test.paths.cdRoot / "usr" / "modtest.afs", std::ios::binary);
++                out.write(reinterpret_cast<const char *>(afs.data()), static_cast<std::streamsize>(afs.size()));
++            }
++            // A mod that replaces "two.bin" with 5000 bytes (too big for its slot, so it's appended).
++            const std::filesystem::path mods = test.paths.base / "mods";
++            std::filesystem::create_directories(mods / "bigtwo" / "USR" / "MODTEST.AFS");
++            {
++                std::ofstream(mods / "enabled.txt") << "# test\nbigtwo\nmissing-mod\n";
++                std::ofstream(mods / "bigtwo" / "mod.txt") << "name = Big two\n";
++                std::ofstream out(mods / "bigtwo" / "USR" / "MODTEST.AFS" / "TWO.BIN", std::ios::binary);
++                const std::string big(5000, 'Z');
++                out.write(big.data(), static_cast<std::streamsize>(big.size()));
++            }
++            setenv("PS2X_MODS_DIR", mods.string().c_str(), 1);
++            mod_loader::resetForTests();
++
++            constexpr uint32_t fileAddr = GUEST_BUFFER_AREA_START + 0x1D00;
++            constexpr uint32_t pathAddr = GUEST_STRING_AREA_START + 0xD00;
++            constexpr uint32_t bufAddr = GUEST_BUFFER_AREA_START + 0x4000;
++            writeGuestString(test.rdram.data(), pathAddr, "\\USR\\MODTEST.AFS;1");
++            clearContext(test.ctx);
++            setRegU32(test.ctx, 4, fileAddr);
++            setRegU32(test.ctx, 5, pathAddr);
++            ps2_stubs::sceCdSearchFile(test.rdram.data(), &test.ctx, nullptr);
++            t.Equals(getRegS32(&test.ctx, 2), 1, "the archive should be found");
++            const uint32_t lsn = readGuestU32(test.rdram.data(), fileAddr + 0);
++            const uint32_t size = readGuestU32(test.rdram.data(), fileAddr + 4);
++            t.IsTrue(size >= 0x2000u + 5000u, "the game should see the grown archive size");
++
++            // Read the whole virtual archive and check the table of contents and both entries.
++            const uint32_t sectors = (size + 2047u) / 2048u;
++            clearContext(test.ctx);
++            setRegU32(test.ctx, 4, lsn);
++            setRegU32(test.ctx, 5, sectors);
++            setRegU32(test.ctx, 6, bufAddr);
++            ps2_stubs::sceCdRead(test.rdram.data(), &test.ctx, nullptr);
++            t.Equals(getRegS32(&test.ctx, 2), 1, "sceCdRead of the modded archive should succeed");
++            const uint8_t *v = test.rdram.data() + bufAddr;
++            auto get32 = [v](size_t at) { uint32_t x = 0; for (int i = 0; i < 4; ++i) x |= uint32_t(v[at + i]) << (8 * i); return x; };
++            t.Equals(get32(8), 0x800u, "entry 0 keeps its offset");
++            t.Equals(get32(12), 100u, "entry 0 keeps its size");
++            t.Equals(get32(20), 5000u, "entry 1 has the replacement's size");
++            const uint32_t twoAt = get32(16);
++            t.IsTrue(twoAt >= 0x2000u, "the bigger replacement is appended past the original end");
++            t.Equals(static_cast<int>(v[0x800]), static_cast<int>('A'), "entry 0's data is the original");
++            t.Equals(static_cast<int>(v[twoAt]), static_cast<int>('Z'), "entry 1's data is the replacement");
++            t.Equals(static_cast<int>(v[twoAt + 4999]), static_cast<int>('Z'), "all of the replacement is served");
++
++            // The player's file on disk is untouched.
++            std::ifstream in(test.paths.cdRoot / "usr" / "modtest.afs", std::ios::binary);
++            std::vector<uint8_t> disk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++            t.IsTrue(disk == afs, "the original archive must not change");
++
++            unsetenv("PS2X_MODS_DIR");
++            mod_loader::resetForTests();
++        });
++
+         tc.Run("sceCdLayerSearchFile resolves host files regardless of layer", [](TestCase &t)
+         {
+             TestContext test;

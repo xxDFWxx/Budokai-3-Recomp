@@ -30,3 +30,33 @@ player's disc files are never changed; turning mods off just means not using the
 4. **Risks to test:** the game may have fixed-size buffers, so a much bigger replacement could crash it. That's the mod
    maker's problem, but the log should name the replaced entries so bug reports show it. Also check loading speed
    with many replacements.
+
+## Runtime side (chat, 29 Dec): `0001-mod-loader-runtime.diff`
+
+Applies after the Beta 2 chain: `patches/all-runtime-changes.diff`, `beta2/rumble/0001`, `beta2/quickmenu/0001`,
+`beta2/quickmenu/0002`, then this (checked: all five apply to a clean PS2Recomp a25c97a and match what was tested).
+
+- **Where it hooks in:** `registerCdFile` (the first `sceCdSearchFile` for a disc file) asks `mod_loader::prepareFile`;
+  if any enabled mod replaces entries in that archive, an `AfsOverlay` is built and the game is told the (possibly
+  bigger) size. The file's pseudo sectors are reserved for that size, so appended data can't run into the next file.
+  `readHostRange` (every `sceCdRead` of an extracted disc file) serves that file from the overlay.
+- **Mods folder:** `PS2X_MODS_DIR`, else `~/.local/share/budokai3-recomp/mods` (or `$XDG_DATA_HOME/...`).
+  `enabled.txt` lists the mods that are on, one folder name per line, later lines win. No file = no mods, and nothing
+  is logged. Inside a mod: `<archive path on the disc>/<entry name>` (any case), or `#<index>` for archives without
+  names. Top-level files in a mod (mod.txt, a readme) are ignored. `PS2X_MODS=off` turns it all off.
+- **Log:** one line per replaced entry, a line when an archive grows, and a clear line for every problem (missing mod
+  folder, unreadable file, entry not found, not an AFS archive). Replacements over 256 MB are refused.
+- **Not covered yet, but reported:** if the game opens a modded archive by name through EE or IOP file I/O instead of
+  `sceCdRead`, the log says `[mods] WARNING: ... opened through ... doesn't cover yet`. Reads from a whole disc image
+  (rather than the extracted folder) aren't covered either; Beta 1 and later use the extracted folder.
+- **Tested in chat:** an end-to-end runtime test with a made-up archive (no game data): `sceCdSearchFile` reports the
+  grown size, `sceCdRead` returns the patched table of contents, the original entry and the appended replacement in
+  full, and the file on disk is unchanged. PS2Recomp's tests: 548 of 550 (the same 2 MPEG failures as without it).
+- **Not tested:** the real game. Unknown until the Deck looks: whether Budokai 3 reads its archives with
+  `sceCdRead` (the logs' `sceCdSearchFile` lines suggest so), and whether the archives are standard AFS.
+
+### Still to do for the mod loader
+- Launcher: a Mods screen (list folders in the mods folder with their mod.txt name, on/off, order; writes enabled.txt),
+  and "Open mods folder".
+- The Deck's read-only checks from step 1 above, with the patch applied: a test mod that swaps two entries of one
+  archive with each other (so no new data is needed) and a look at the log and the game.
