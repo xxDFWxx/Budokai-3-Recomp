@@ -1,6 +1,34 @@
 # Beta 2 prep: the music slowing down during frame dips
 
-Chat-side investigation, 27 Dec 2026. Nothing here is in the game yet.
+Chat-side investigation, 27 Dec 2026. **Since 29 Dec both patches are in `patches/all-runtime-changes.diff`** (defaults = Beta 1: `classic`, volume 100). The two .diff files stay for reference; don't apply them again.
+
+## Measured on the Deck (29 Dec 2026)
+
+Off-screen, mains power, 16:10, 2x. "Speed" is the music's lowest playback speed in a 5-second window (1.000 = normal). The [perf] line now ends in `speed lowest-highest`.
+
+**The cause is confirmed.** Menus, movies and fights, by how fast the game ran in the window (60 = full speed):
+
+| Game speed in the window | classic (1,000 windows) | smooth150 (128) | smooth200 (128) |
+|---|---|---|---|
+| 59.9 and up | median 0.991 | 1.000 | 1.000 |
+| 59.5-59.9 | median 0.983, lowest 0.953 | 0.992, lowest 0.987 | 0.997, lowest 0.996 |
+| 59.0-59.5 | median 0.968, lowest 0.952 | 0.980 (1 window) | 0.996 (2 windows) |
+| below 59 | median 0.953 (12 windows) | 0.958 (4 windows) | 0.956 (3 windows) |
+
+Small dips are all but hidden by smooth200 and much reduced by smooth150. A dip below 59 still reaches the 5% limit in every mode; few such windows were seen with the smooth modes.
+
+**Opening movie with other programs loading the processor** (average 58.5-59.0, close to but milder than the tester's session at 57; two runs of 95 s each):
+
+| | classic | smooth150 | smooth200 |
+|---|---|---|---|
+| Sound gaps, both runs | 39 | 15 | 10 |
+| Median lowest speed per window, run 1 / 2 | 0.967 / 0.954 | 0.969 / 0.967 | 0.972 / 0.968 |
+
+So a larger queue removes most gaps, but **not** the lower pitch, when the game stays slow for a long time. That needs the slowdown itself fixed, or time-stretching.
+
+No sound was dropped in any fight run. Not done: listening (is the sound late on hits at 150 or 200 ms?), Game Mode, battery.
+
+**Volume:** recorded loudness at 100 / 40 / 0 = 4601 / 1844 / 0 (0.40 of full at 40). `volume = 40` in settings.txt gives the same (1845).
 
 ## What the tester hears (xxDFWxx)
 

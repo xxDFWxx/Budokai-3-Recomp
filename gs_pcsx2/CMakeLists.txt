@@ -69,7 +69,8 @@ target_compile_options(pcsx2gs PRIVATE -O2 -mavx2 -mfma -mbmi2 -mf16c -include $
 target_link_libraries(pcsx2gs PRIVATE pcsx2gs_fmt pcsx2gs_glad pcsx2gs_imgui PkgConfig::PNG PkgConfig::ZSTD PkgConfig::EGL
   PkgConfig::XXHASH PkgConfig::WEBP JPEG::JPEG dl pthread)
 
-target_sources(pcsx2gs PRIVATE ${CMAKE_CURRENT_LIST_DIR}/bridge/pcsx2gs_bridge.cpp)
+target_sources(pcsx2gs PRIVATE ${CMAKE_CURRENT_LIST_DIR}/bridge/pcsx2gs_bridge.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/bridge/gs_options.cpp ${CMAKE_CURRENT_LIST_DIR}/bridge/gs_options_pcsx2.cpp)
 # raylib has its own glad with the same symbol names: rename ours (see rename_glad.sh).
 add_custom_command(TARGET pcsx2gs POST_BUILD
   COMMAND ${CMAKE_CURRENT_LIST_DIR}/rename_glad.sh $<TARGET_FILE:pcsx2gs_glad> $<TARGET_FILE:pcsx2gs>

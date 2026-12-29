@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..4e749c9 100644
+index 1d95b1f..ec7e174 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -12,6 +12,8 @@ option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
@@ -11,7 +11,11 @@ index 1d95b1f..4e749c9 100644
  option(PS2X_ENABLE_IOP_RPC_TRACE "Log unhandled IOP/SIF RPC trace suggestions" ON)
  option(PS2X_STRICT_RETURN_DIAGNOSTICS "Route generated JR $ra returns through runtime branch diagnostics" OFF)
  option(PS2X_SHOW_WINDOWS_CONSOLE "Show a console window for ps2EntryRunner on Windows release builds" ON)
-@@ -384,6 +386,7 @@ add_library(ps2_runtime STATIC
+@@ -381,9 +383,11 @@ add_library(ps2_runtime STATIC
+     src/lib/ps2_audio.cpp
+     src/lib/ps2_audio_vag.cpp
+     src/lib/ps2_audio_stream.cpp
++    src/lib/player_settings.cpp
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -19,7 +23,7 @@ index 1d95b1f..4e749c9 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
-@@ -393,10 +396,17 @@ add_library(ps2_runtime STATIC
+@@ -393,10 +397,17 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_runtime.cpp
      src/lib/ps2_vif1_interpreter.cpp
      src/lib/vu/ps2_vu1_core.cpp
@@ -37,7 +41,7 @@ index 1d95b1f..4e749c9 100644
  
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
-@@ -407,8 +417,10 @@ endif()
+@@ -407,8 +418,10 @@ endif()
  if(PS2X_ENABLE_AGRESSIVE_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          AGRESSIVE_LOGS=1
@@ -49,7 +53,7 @@ index 1d95b1f..4e749c9 100644
  endif()
  
  if(PS2X_ENABLE_IOP_RPC_TRACE)
-@@ -431,6 +443,19 @@ target_compile_definitions(ps2_runtime PRIVATE
+@@ -431,6 +444,19 @@ target_compile_definitions(ps2_runtime PRIVATE
      PS2X_HAS_FFMPEG=$<BOOL:${PS2X_ENABLE_FFMPEG}>
  )
  
@@ -69,7 +73,7 @@ index 1d95b1f..4e749c9 100644
  file(GLOB_RECURSE KERNEL_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel/*.cpp"
  )
-@@ -439,6 +464,12 @@ target_sources(ps2_runtime PRIVATE
+@@ -439,6 +465,12 @@ target_sources(ps2_runtime PRIVATE
      ${KERNEL_SRC_FILES}
  )
  
@@ -82,7 +86,7 @@ index 1d95b1f..4e749c9 100644
  file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/*.cpp"
  )
-@@ -446,6 +477,28 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
+@@ -446,6 +478,28 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
  set(RUNNER_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/main.cpp")
  set(ROOT_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
  
@@ -242,11 +246,12 @@ index 67c8184..79f3d56 100644
      enum class Unit : uint8_t
      {
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..6b6e127 100644
+index bb22474..8bec784 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -1,14 +1,261 @@
+@@ -1,14 +1,262 @@
  #include "runtime/ee_scheduler.h"
++#include "../player_settings.h"
 +#include <string>
  
  #include "ps2_log.h"
@@ -507,7 +512,7 @@ index bb22474..6b6e127 100644
  
  namespace
  {
-@@ -32,7 +279,6 @@ namespace
+@@ -32,7 +280,6 @@ namespace
      constexpr uint32_t WEF_OR = 0x01u;
      constexpr uint32_t WEF_CLEAR = 0x10u;
      constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
@@ -515,7 +520,7 @@ index bb22474..6b6e127 100644
      constexpr auto kVBlankDuration = std::chrono::microseconds(500);
      constexpr uint64_t kAlarmTickMicroseconds = 64u;
      constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
-@@ -51,7 +297,21 @@ namespace
+@@ -51,7 +298,21 @@ namespace
          return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
      }
  
@@ -538,7 +543,7 @@ index bb22474..6b6e127 100644
      constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
      constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
  
-@@ -187,6 +447,8 @@ void EeScheduler::run()
+@@ -187,6 +448,8 @@ void EeScheduler::run()
                  GuestThread *owner = &acquireInvocationThread();
                  GuestInvocation invocation = std::move(m_pendingInvocations.front());
                  m_pendingInvocations.pop_front();
@@ -547,7 +552,7 @@ index bb22474..6b6e127 100644
                  owner->status = EeThreadStatus::Running;
                  m_currentThreadId = owner->id;
                  renewTimeSlice();
-@@ -236,6 +498,7 @@ void EeScheduler::run()
+@@ -236,6 +499,7 @@ void EeScheduler::run()
              {
                  GuestInvocation completed = std::move(running->invocations.back());
                  running->invocations.pop_back();
@@ -555,7 +560,7 @@ index bb22474..6b6e127 100644
                  if (completed.onComplete)
                  {
                      try
-@@ -261,10 +524,26 @@ void EeScheduler::run()
+@@ -261,10 +525,26 @@ void EeScheduler::run()
              continue;
          }
  
@@ -583,7 +588,7 @@ index bb22474..6b6e127 100644
              if (getRegU32(&invocation.context, 29) == 0u)
              {
                  SET_GPR_U32(&invocation.context, 29, invocationStackTop());
-@@ -293,9 +572,12 @@ void EeScheduler::run()
+@@ -293,9 +573,12 @@ void EeScheduler::run()
              continue;
          }
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
@@ -596,7 +601,7 @@ index bb22474..6b6e127 100644
              continue;
          }
  
-@@ -320,9 +602,19 @@ void EeScheduler::run()
+@@ -320,9 +603,19 @@ void EeScheduler::run()
              throw;
          }
  
@@ -616,7 +621,7 @@ index bb22474..6b6e127 100644
              GuestThread *preempted = currentThread();
              assert(preempted != nullptr);
              enqueueReady(*preempted, !m_timeSliceExpired);
-@@ -375,6 +667,14 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -375,6 +668,14 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
          return true;
      }
  
@@ -631,7 +636,7 @@ index bb22474..6b6e127 100644
      const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
      if (nextEventCycle != 0u && m_eeCycle >= nextEventCycle)
      {
-@@ -388,6 +688,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -388,6 +689,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
      }
  
      const GuestThread *running = currentThread();
@@ -644,7 +649,7 @@ index bb22474..6b6e127 100644
      if (running != nullptr && hasReadyAtOrAbovePriority(running->currentPriority))
      {
          m_rescheduleRequested = true;
-@@ -451,7 +757,9 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -451,7 +758,9 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -655,7 +660,7 @@ index bb22474..6b6e127 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -730,7 +1038,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -730,7 +1039,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -664,7 +669,7 @@ index bb22474..6b6e127 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -1269,6 +1577,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1269,6 +1578,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
      if (cause < 32u)
      {
          uint32_t &mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
@@ -676,7 +681,7 @@ index bb22474..6b6e127 100644
          if (enabled)
          {
              mask |= 1u << cause;
-@@ -1277,6 +1590,16 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1277,6 +1591,16 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
          {
              mask &= ~(1u << cause);
          }
@@ -693,7 +698,7 @@ index bb22474..6b6e127 100644
      }
      return KE_OK;
  }
-@@ -1287,6 +1610,20 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1287,6 +1611,20 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
      const uint32_t mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
      if (cause < 32u && (mask & (1u << cause)) == 0u)
      {
@@ -714,7 +719,7 @@ index bb22474..6b6e127 100644
          return;
      }
      const auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
-@@ -1313,7 +1650,17 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1313,7 +1651,17 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
          SET_GPR_U32(&invocation.context, 29, 0u);
          SET_GPR_U32(&invocation.context, 31, 0u);
          queueInvocation(std::move(invocation));
@@ -732,7 +737,7 @@ index bb22474..6b6e127 100644
  }
  
  void EeScheduler::setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress)
-@@ -1357,9 +1704,277 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
+@@ -1357,9 +1705,175 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
          std::move(completion)});
  }
  
@@ -745,114 +750,12 @@ index bb22474..6b6e127 100644
 +// pointer, not the source. The window shows the picture in the same shape (ps2_runtime.cpp, ps2PictureAspect()).
 +// Player settings file (alpha, approved by the maintainer 2026-12-23): settings.txt next to the game program (another file:
 +// PS2X_SETTINGS=path; PS2X_SETTINGS=none ignores it). Lines "key = value", '#' starts a comment. Keys: widescreen = 4:3 | 16:10 |
-+// 16:9 | auto, upscale = 1 | 2 | 3. Each key becomes its environment variable (PS2X_WIDESCREEN, PS2X_GS_UPSCALE) unless that is
++// 16:9 | auto, upscale = 1 | 2 | 3; since Beta 2 also graphics, colour and volume (player_settings.cpp). Each key becomes its environment variable (PS2X_WIDESCREEN, PS2X_GS_UPSCALE) unless that is
 +// already set, so a Steam launch option such as "PS2X_WIDESCREEN=16:9 %command%" wins over the file; missing or invalid = default.
 +// Runs once, from the first reader (the widescreen setting below, during static initialisation, before any thread starts).
 +void ps2ApplySettingsFile()
 +{
-+    static bool s_done = false;
-+    if (s_done)
-+        return;
-+    s_done = true;
-+    struct Key { const char *name, *env, *def; std::array<const char *, 4> allowed; };
-+    static const Key keys[] = {{"widescreen", "PS2X_WIDESCREEN", "4:3", {"4:3", "16:10", "16:9", "auto"}},
-+                               {"upscale", "PS2X_GS_UPSCALE", "1", {"1", "2", "3", nullptr}}};
-+    auto valid = [](const Key &k, const std::string &v) {
-+        for (const char *a : k.allowed)
-+            if (a && v == a)
-+                return true;
-+        return false;
-+    };
-+    std::string path;
-+    if (const char *p = std::getenv("PS2X_SETTINGS"); p && *p)
-+        path = p;
-+    else
-+    {
-+        char exe[4096];
-+        const ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-+        std::string dir = ".";
-+        if (n > 0)
-+        {
-+            exe[n] = 0;
-+            dir = exe;
-+            const size_t slash = dir.rfind('/');
-+            dir = slash == std::string::npos ? std::string(".") : dir.substr(0, slash);
-+        }
-+        path = dir + "/settings.txt";
-+    }
-+    std::string fileValue[2];
-+    FILE *f = path == "none" ? nullptr : std::fopen(path.c_str(), "r");
-+    if (f)
-+    {
-+        char line[512];
-+        int lineNo = 0;
-+        while (std::fgets(line, sizeof(line), f))
-+        {
-+            ++lineNo;
-+            std::string s(line);
-+            if (const size_t hash = s.find('#'); hash != std::string::npos)
-+                s.resize(hash);
-+            auto trim = [](std::string t) {
-+                const size_t a = t.find_first_not_of(" \t\r\n");
-+                const size_t b = t.find_last_not_of(" \t\r\n");
-+                return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
-+            };
-+            s = trim(s);
-+            if (s.empty())
-+                continue;
-+            const size_t eq = s.find('=');
-+            std::string key = eq == std::string::npos ? s : trim(s.substr(0, eq));
-+            const std::string value = eq == std::string::npos ? std::string() : trim(s.substr(eq + 1));
-+            for (char &c : key)
-+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-+            bool known = false;
-+            for (size_t i = 0; i < 2; ++i)
-+            {
-+                if (key != keys[i].name)
-+                    continue;
-+                known = true;
-+                if (valid(keys[i], value))
-+                    fileValue[i] = value;
-+                else
-+                    std::fprintf(stderr, "[settings] %s line %d: %s = \"%s\" is not one of the choices; using the default\n", path.c_str(), lineNo, keys[i].name, value.c_str());
-+            }
-+            if (!known)
-+                std::fprintf(stderr, "[settings] %s line %d: unknown setting \"%s\" (ignored)\n", path.c_str(), lineNo, key.c_str());
-+        }
-+        std::fclose(f);
-+    }
-+    std::string summary;
-+    for (size_t i = 0; i < 2; ++i)
-+    {
-+        const Key &k = keys[i];
-+        const char *env = std::getenv(k.env);
-+        std::string value, from;
-+        if (env && *env)
-+        {
-+            value = env;
-+            from = std::string("launch option ") + k.env;
-+            if (!valid(k, value))
-+            {
-+                value = fileValue[i].empty() ? k.def : fileValue[i];
-+                from = fileValue[i].empty() ? "default" : "settings file";
-+                std::fprintf(stderr, "[settings] launch option %s=%s is not one of the choices: ignored, using the %s (%s)\n", k.env, env, from.c_str(), value.c_str());
-+                setenv(k.env, value.c_str(), 1);
-+            }
-+        }
-+        else if (!fileValue[i].empty())
-+        {
-+            value = fileValue[i];
-+            from = "settings file";
-+            setenv(k.env, value.c_str(), 0);
-+        }
-+        else
-+        {
-+            value = k.def;
-+            from = "default";
-+        }
-+        summary += std::string(i ? ", " : "") + k.name + " " + value + " (" + from + ")";
-+    }
-+    std::fprintf(stderr, "[settings] %s: %s; %s\n", path.c_str(), path == "none" ? "settings file off (PS2X_SETTINGS=none)" : f ? "read" : "not found", summary.c_str());
++    player_settings::apply(); // Beta 2: table-driven reader (player_settings.cpp), same rules, plus graphics, colour and volume
 +}
 +
 +namespace
@@ -1010,7 +913,7 @@ index bb22474..6b6e127 100644
      std::vector<int> completed;
      for (const auto &[id, candidate] : m_threads)
      {
-@@ -1763,6 +2378,9 @@ void EeScheduler::applyPendingPreemption()
+@@ -1763,6 +2277,9 @@ void EeScheduler::applyPendingPreemption()
          m_timeSliceExpired = false;
          return;
      }
@@ -1020,7 +923,7 @@ index bb22474..6b6e127 100644
      GuestThread *self = currentThread();
      assert(self != nullptr);
      enqueueReady(*self, !m_timeSliceExpired);
-@@ -1784,14 +2402,33 @@ void EeScheduler::processPendingEvents()
+@@ -1784,14 +2301,33 @@ void EeScheduler::processPendingEvents()
              dispatchIrq(false, 9u + timer);
          }
      }
@@ -1037,15 +940,15 @@ index bb22474..6b6e127 100644
 +                                          m_stopRequested.load(std::memory_order_acquire),
 +                                      std::memory_order_release);
 +        }
-+    }
-+    if (!haveEvents)
-+    {
-+        applyPendingPreemption();
-+        return;
      }
 -    for (const EeEvent &event : pending)
++    if (!haveEvents)
      {
 -        processEvent(event);
++        applyPendingPreemption();
++        return;
++    }
++    {
 +        std::deque<EeEvent> pending;
 +        {
 +            std::lock_guard lock(m_eventMutex);
@@ -1058,7 +961,7 @@ index bb22474..6b6e127 100644
      }
  
      {
-@@ -1806,6 +2443,11 @@ void EeScheduler::processPendingEvents()
+@@ -1806,6 +2342,11 @@ void EeScheduler::processPendingEvents()
  
  void EeScheduler::processDueDeadlines()
  {
@@ -1070,7 +973,7 @@ index bb22474..6b6e127 100644
      for (;;)
      {
          std::vector<ScheduledEvent> due;
-@@ -1904,7 +2546,43 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1904,7 +2445,43 @@ void EeScheduler::processEvent(const EeEvent &event)
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -1114,7 +1017,7 @@ index bb22474..6b6e127 100644
          m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
          if ((m_vsyncTick & 1u) != 0u)
          {
-@@ -1914,6 +2592,7 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1914,6 +2491,7 @@ void EeScheduler::processEvent(const EeEvent &event)
          {
              m_runtime.memory().gs().csr.fetch_and(~0x2000ull, std::memory_order_acq_rel);
          }
@@ -1122,7 +1025,7 @@ index bb22474..6b6e127 100644
          writeGuestU32(m_vsyncFlagAddress, 1u);
          if (m_vsyncTickAddress != 0u)
          {
-@@ -2033,6 +2712,59 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
+@@ -2033,6 +2611,59 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
  
  void EeScheduler::waitForEvent()
  {
@@ -2930,6 +2833,485 @@ index c0507c7..2acd51d 100644
      m_queue.clear();
  }
  
+diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
+new file mode 100644
+index 0000000..51524af
+--- /dev/null
++++ b/ps2xRuntime/src/lib/player_settings.cpp
+@@ -0,0 +1,182 @@
++// Beta 2 prep: the player settings file. See player_settings.h.
++#include "player_settings.h"
++
++#include <cctype>
++#include <cstdio>
++#include <cstdlib>
++#include <unistd.h>
++
++namespace player_settings
++{
++    const std::vector<Key> &keys()
++    {
++        // Beta 1 keys first, unchanged. Graphics names match PCSX2's Pcsx2Config::GSOptions at our pinned commit
++        // (d6579d87): FXAA, CASMode/CAS_Sharpness, MaxAnisotropy, ShadeBoost_* (u8, default 50 each). See gs_options.cpp.
++        static const std::vector<Key> k = {
++            {"widescreen", "PS2X_WIDESCREEN", "4:3", Kind::Choice, {"4:3", "16:10", "16:9", "auto"}},
++            {"upscale", "PS2X_GS_UPSCALE", "1", Kind::Choice, {"1", "2", "3"}},
++            {"fxaa", "PS2X_FXAA", "off", Kind::Choice, {"off", "on"}},
++            {"sharpen", "PS2X_SHARPEN", "off", Kind::Choice, {"off", "on"}},
++            {"sharpen_strength", "PS2X_SHARPEN_STRENGTH", "50", Kind::Range, {}, 0, 100},
++            {"anisotropic", "PS2X_ANISOTROPIC", "off", Kind::Choice, {"off", "2", "4", "8", "16"}},
++            {"brightness", "PS2X_BRIGHTNESS", "50", Kind::Range, {}, 0, 100},
++            {"contrast", "PS2X_CONTRAST", "50", Kind::Range, {}, 0, 100},
++            {"saturation", "PS2X_SATURATION", "50", Kind::Range, {}, 0, 100},
++            {"gamma", "PS2X_GAMMA", "50", Kind::Range, {}, 0, 100},
++            {"volume", "PS2X_VOLUME", "100", Kind::Range, {}, 0, 100},
++        };
++        return k;
++    }
++
++    bool valid(const Key &key, const std::string &value)
++    {
++        if (key.kind == Kind::Choice)
++        {
++            for (const char *c : key.choices)
++                if (value == c)
++                    return true;
++            return false;
++        }
++        if (value.empty() || value.size() > 3)
++            return false;
++        for (char c : value)
++            if (c < '0' || c > '9')
++                return false;
++        const int n = std::atoi(value.c_str());
++        return n >= key.min && n <= key.max;
++    }
++
++    namespace
++    {
++        std::string trim(const std::string &t)
++        {
++            const std::size_t a = t.find_first_not_of(" \t\r\n");
++            const std::size_t b = t.find_last_not_of(" \t\r\n");
++            return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
++        }
++
++        std::string describe(const Key &k)
++        {
++            if (k.kind == Kind::Range)
++                return "a number from " + std::to_string(k.min) + " to " + std::to_string(k.max);
++            std::string s;
++            for (std::size_t i = 0; i < k.choices.size(); ++i)
++                s += std::string(i ? (i + 1 == k.choices.size() ? " or " : ", ") : "") + k.choices[i];
++            return s;
++        }
++    }
++
++    Parsed parse(const std::string &text, const std::string &path)
++    {
++        const std::vector<Key> &k = keys();
++        Parsed p;
++        p.fileValue.assign(k.size(), std::string());
++        std::size_t pos = 0;
++        int lineNo = 0;
++        while (pos <= text.size())
++        {
++            std::size_t nl = text.find('\n', pos);
++            if (nl == std::string::npos)
++                nl = text.size();
++            std::string s = text.substr(pos, nl - pos);
++            pos = nl + 1;
++            ++lineNo;
++            if (const std::size_t hash = s.find('#'); hash != std::string::npos)
++                s.resize(hash);
++            s = trim(s);
++            if (s.empty())
++            {
++                if (nl == text.size())
++                    break;
++                continue;
++            }
++            const std::size_t eq = s.find('=');
++            std::string key = eq == std::string::npos ? s : trim(s.substr(0, eq));
++            const std::string value = eq == std::string::npos ? std::string() : trim(s.substr(eq + 1));
++            for (char &c : key)
++                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++            bool known = false;
++            for (std::size_t i = 0; i < k.size(); ++i)
++            {
++                if (key != k[i].name)
++                    continue;
++                known = true;
++                if (valid(k[i], value))
++                    p.fileValue[i] = value;
++                else
++                {
++                    // As in Beta 1: an invalid line leaves any earlier valid line for the same key in place.
++                    p.messages.push_back("[settings] " + path + " line " + std::to_string(lineNo) + ": " + k[i].name + " = \"" +
++                                         value + "\" is not " + describe(k[i]) + "; using the default");
++                }
++            }
++            if (!known)
++                p.messages.push_back("[settings] " + path + " line " + std::to_string(lineNo) + ": unknown setting \"" + key +
++                                     "\" (ignored)");
++            if (nl == text.size())
++                break;
++        }
++        return p;
++    }
++
++    void apply()
++    {
++        static bool s_done = false;
++        if (s_done)
++            return;
++        s_done = true;
++
++        std::string path;
++        if (const char *e = std::getenv("PS2X_SETTINGS"); e && *e)
++            path = e;
++        else
++        {
++            char exe[4096];
++            const ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
++            std::string dir = ".";
++            if (n > 0)
++            {
++                exe[n] = 0;
++                dir = exe;
++                const std::size_t slash = dir.rfind('/');
++                dir = slash == std::string::npos ? std::string(".") : dir.substr(0, slash);
++            }
++            path = dir + "/settings.txt";
++        }
++
++        std::string text;
++        bool read = false;
++        if (path != "none")
++            if (FILE *f = std::fopen(path.c_str(), "r"))
++            {
++                char buf[4096];
++                std::size_t n;
++                while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
++                    text.append(buf, n);
++                std::fclose(f);
++                read = true;
++            }
++
++        Parsed parsed = parse(text, path);
++        std::vector<std::string> messages = parsed.messages;
++        const std::vector<Resolved> r = resolve(parsed, [](const char *n) { return std::getenv(n); }, &messages);
++        for (const std::string &m : messages)
++            std::fprintf(stderr, "%s\n", m.c_str());
++
++        const std::vector<Key> &k = keys();
++        std::string summary;
++        for (std::size_t i = 0; i < k.size(); ++i)
++        {
++            // Hand the value on: file values only where no launch option is set (overwrite 0), replacements of an invalid
++            // launch option always (overwrite 1). Defaults are not exported, matching Beta 1.
++            if (r[i].from == "settings file")
++                setenv(k[i].env, r[i].value.c_str(), 0);
++            const char *env = std::getenv(k[i].env);
++            if (env && *env && !valid(k[i], env))
++                setenv(k[i].env, r[i].value.c_str(), 1);
++            summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++        }
++        std::fprintf(stderr, "[settings] %s: %s; %s\n", path.c_str(),
++                     path == "none" ? "settings file off (PS2X_SETTINGS=none)" : read ? "read" : "not found", summary.c_str());
++    }
++}
+diff --git a/ps2xRuntime/src/lib/player_settings.h b/ps2xRuntime/src/lib/player_settings.h
+new file mode 100644
+index 0000000..65985eb
+--- /dev/null
++++ b/ps2xRuntime/src/lib/player_settings.h
+@@ -0,0 +1,64 @@
++// Beta 2 prep: the player settings file (settings.txt), table-driven.
++//
++// Replaces the two-key table inside ps2ApplySettingsFile() (patches/all-runtime-changes.diff, Kernel/EeScheduler.cpp side)
++// with one that also covers the Beta 2 graphics, colour and volume options. Behaviour for the existing keys (widescreen,
++// upscale) is unchanged: same names, choices, defaults, environment variables and precedence.
++//
++// Precedence, as in alpha/Beta 1: a launch option (environment variable, e.g. "PS2X_FXAA=on %command%") wins over the
++// file; an invalid launch option is ignored with a message; a missing or invalid file value means the default.
++#pragma once
++
++#include <cstddef>
++#include <string>
++#include <vector>
++
++namespace player_settings
++{
++    enum class Kind
++    {
++        Choice, // one of a fixed list of words
++        Range   // a whole number from min to max
++    };
++
++    struct Key
++    {
++        const char *name;    // in settings.txt
++        const char *env;     // environment variable the value is handed on in
++        const char *def;     // default (also what an invalid value falls back to)
++        Kind kind;
++        std::vector<const char *> choices; // Kind::Choice
++        int min = 0, max = 0;              // Kind::Range
++    };
++
++    // Every key the game program understands. Order is the order of the summary line.
++    const std::vector<Key> &keys();
++
++    // True when value is acceptable for key (choices are exact, case-sensitive; ranges are plain decimal digits).
++    bool valid(const Key &key, const std::string &value);
++
++    struct Parsed
++    {
++        std::vector<std::string> fileValue;  // one per keys() entry; empty = not set (or invalid) in the file
++        std::vector<std::string> messages;   // "[settings] ..." lines for unknown keys and invalid values
++    };
++
++    // Reads settings.txt text ("key = value" lines, '#' starts a comment, key names case-insensitive).
++    Parsed parse(const std::string &text, const std::string &pathForMessages);
++
++    struct Resolved
++    {
++        std::string value; // what the game uses
++        std::string from;  // "launch option PS2X_...", "settings file" or "default"
++    };
++
++    // Works out each key's value from the environment (getenvFn) and the file. Does not change the environment.
++    template <typename GetEnv>
++    std::vector<Resolved> resolve(const Parsed &parsed, GetEnv getenvFn, std::vector<std::string> *messages);
++
++    // Whole flow for the game program: read the file (PS2X_SETTINGS=path or "none", default settings.txt next to the
++    // program), resolve, set the environment variables that came from the file or replaced an invalid launch option,
++    // and print one summary line to stderr. Runs once.
++    void apply();
++}
++
++#include "player_settings_resolve.inl"
+diff --git a/ps2xRuntime/src/lib/player_settings_resolve.inl b/ps2xRuntime/src/lib/player_settings_resolve.inl
+new file mode 100644
+index 0000000..251aa39
+--- /dev/null
++++ b/ps2xRuntime/src/lib/player_settings_resolve.inl
+@@ -0,0 +1,32 @@
++// Template part of player_settings.h (kept separate so tests can pass a fake environment).
++#pragma once
++
++namespace player_settings
++{
++    template <typename GetEnv>
++    std::vector<Resolved> resolve(const Parsed &parsed, GetEnv getenvFn, std::vector<std::string> *messages)
++    {
++        const std::vector<Key> &k = keys();
++        std::vector<Resolved> out(k.size());
++        for (std::size_t i = 0; i < k.size(); ++i)
++        {
++            const std::string file = i < parsed.fileValue.size() ? parsed.fileValue[i] : std::string();
++            const char *env = getenvFn(k[i].env);
++            if (env && *env)
++            {
++                if (valid(k[i], env))
++                {
++                    out[i] = {env, std::string("launch option ") + k[i].env};
++                    continue;
++                }
++                out[i] = file.empty() ? Resolved{k[i].def, "default"} : Resolved{file, "settings file"};
++                if (messages)
++                    messages->push_back(std::string("[settings] launch option ") + k[i].env + "=" + env +
++                                        " is not one of the choices: ignored, using the " + out[i].from + " (" + out[i].value + ")");
++                continue;
++            }
++            out[i] = file.empty() ? Resolved{k[i].def, "default"} : Resolved{file, "settings file"};
++        }
++        return out;
++    }
++}
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+index 70af41d..138d970 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -9,6 +9,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <string>
+ 
+ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size_t maxLatencyFrames, size_t targetLatencyFrames)
+     : m_samples((capacityFrames + 1u) * 2u),
+@@ -19,6 +20,23 @@ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size
+ {
+ }
+ 
++void Spu2FrameRing::setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept
++{
++    m_twoStage = true;
++    m_deadBand = deadBand;
++    m_gentleDev = gentleDev;
++    m_knee = knee;
++    m_strongDev = strongDev;
++    if (fillFirst && m_targetLatency != 0u)
++        m_prebuffer = m_targetLatency;
++}
++
++void Spu2FrameRing::takeRateExtremes(double *lowest, double *highest) noexcept
++{
++    *lowest = m_rateLow.exchange(1.0, std::memory_order_relaxed);
++    *highest = m_rateHigh.exchange(1.0, std::memory_order_relaxed);
++}
++
+ size_t Spu2FrameRing::available() const noexcept
+ {
+     const size_t write = m_writeIndex.load(std::memory_order_acquire);
+@@ -72,9 +90,23 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+         constexpr double kMaxDeviation = 0.05;
+         const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
+                                  static_cast<double>(m_targetLatency);
+-        if (deviation > kDeadBand || deviation < -kDeadBand)
++        if (m_twoStage)
++        {
++            const double a = std::fabs(deviation), sign = deviation < 0.0 ? -1.0 : 1.0;
++            if (a > m_deadBand)
++            {
++                const double gentle = std::min(a - m_deadBand, m_knee - m_deadBand) / (m_knee - m_deadBand) * m_gentleDev;
++                const double strong = a > m_knee ? std::min((a - m_knee) / (1.0 - m_knee), 1.0) * (m_strongDev - m_gentleDev) : 0.0;
++                ratio = 1.0 + sign * (gentle + strong);
++            }
++        }
++        else if (deviation > kDeadBand || deviation < -kDeadBand)
+             ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
+     }
++    if (ratio < m_rateLow.load(std::memory_order_relaxed))
++        m_rateLow.store(ratio, std::memory_order_relaxed);
++    if (ratio > m_rateHigh.load(std::memory_order_relaxed))
++        m_rateHigh.store(ratio, std::memory_order_relaxed);
+ 
+     size_t produced = 0u;
+     double phase = (ratio == 1.0) ? 0.0 : m_phase;
+@@ -155,15 +187,73 @@ uint64_t spu2AudioUnderruns()
+     return ring ? ring->underruns() : 0u;
+ }
+ 
++void spu2AudioTakeRateExtremes(double *lowest, double *highest)
++{
++    *lowest = *highest = 1.0;
++    if (Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire))
++        ring->takeRateExtremes(lowest, highest);
++}
++
+ uint64_t spu2AudioLatencyDroppedFrames()
+ {
+     const Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire);
+     return ring ? ring->latencyDroppedFrames() : 0u;
+ }
+ 
++namespace
++{
++    // PS2X_AUDIO_SYNC: "classic" (default, unchanged), "smooth150" or "smooth200" (two-stage catch-up, filled before
++    // playing, 150 or 200 ms of queued sound). Chosen from a simulation of frame dips and clock drift; see
++    // beta2/audio/README.md. Sizes stay within the ring (250 ms) except smooth200, which needs a bigger ring.
++    struct AudioSync
++    {
++        size_t ring, prebuffer, maxLatency, target;
++        bool twoStage;
++    };
++    AudioSync audioSyncFromEnv()
++    {
++        const char *e = std::getenv("PS2X_AUDIO_SYNC");
++        const std::string v = e ? e : "";
++        if (v == "smooth150")
++            return {kSpu2SampleRate * 2u / 5u, kSpu2SampleRate * 3u / 20u, kSpu2SampleRate * 3u / 10u, kSpu2SampleRate * 3u / 20u, true};
++        if (v == "smooth200")
++            return {kSpu2SampleRate / 2u, kSpu2SampleRate / 5u, kSpu2SampleRate * 2u / 5u, kSpu2SampleRate / 5u, true};
++        if (!v.empty() && v != "classic")
++            std::fprintf(stderr, "[audio] PS2X_AUDIO_SYNC=%s is not classic, smooth150 or smooth200: using classic\n", v.c_str());
++        return {kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames, false};
++    }
++    // Applies the two-stage catch-up if chosen, and logs the choice. Returns whether it was applied.
++    bool applyAudioSync(Spu2FrameRing &ring, const AudioSync &s)
++    {
++        if (s.twoStage)
++            ring.setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++        std::fprintf(stderr, "[audio] sync %s: target %zu ms, ring %zu ms\n", s.twoStage ? "two-stage" : "classic",
++                     s.target * 1000u / kSpu2SampleRate, s.ring * 1000u / kSpu2SampleRate);
++        return s.twoStage;
++    }
++}
++
++namespace
++{
++    // PS2X_VOLUME (settings.txt "volume", handed on by the settings reader): 0..100, default 100. Same rule as the
++    // settings reader: plain decimal digits, at most 3; anything else keeps full volume.
++    float volumeFromEnv()
++    {
++        const char *e = std::getenv("PS2X_VOLUME");
++        int v = 100;
++        if (e && *e && std::strlen(e) <= 3 && std::strspn(e, "0123456789") == std::strlen(e) && std::atoi(e) <= 100)
++            v = std::atoi(e);
++        if (v != 100)
++            std::fprintf(stderr, "[audio] volume %d%%\n", v);
++        return static_cast<float>(v) / 100.0f;
++    }
++}
++
+ struct Spu2AudioOutput::Impl
+ {
+-    Spu2FrameRing ring{kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames};
++    AudioSync sync = audioSyncFromEnv(); // declared before ring: members initialise in this order
++    Spu2FrameRing ring{sync.ring, sync.prebuffer, sync.maxLatency, sync.target};
++    bool twoStage = applyAudioSync(ring, sync);
+     bool started = false;
+     bool unavailable = false;
+ #if !defined(PLATFORM_VITA)
+@@ -185,6 +275,7 @@ struct Spu2AudioOutput::Impl
+             return;
+         }
+         g_activeRing.store(&ring, std::memory_order_release);
++        SetAudioStreamVolume(stream, volumeFromEnv());
+         SetAudioStreamCallback(stream, &fillHostAudio);
+         PlayAudioStream(stream);
+         started = true;
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
+index e6282b5..5af1b52 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.h
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
+@@ -26,6 +26,14 @@ public:
+     // Returns the frames produced.
+     size_t pop(int16_t *out, size_t frames);
+ 
++    // Beta 2 (chat prep): optional two-stage catch-up. Within +-knee of the target, playback speed moves by at most
++    // gentleDev (brief frame dips stay nearly inaudible); beyond it, it ramps up to strongDev so a drifting emulated
++    // clock is still caught. With fillFirst, playback (re)starts only once the queue reaches the target. Off by default:
++    // the constructor's behaviour (5% within +-10%) is unchanged until this is called.
++    void setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept;
++    // Lowest and highest playback speed used since the last call (1.0 = normal), for the perf log. Resets on read.
++    void takeRateExtremes(double *lowest, double *highest) noexcept;
++
+     [[nodiscard]] size_t available() const noexcept;
+     [[nodiscard]] uint64_t underruns() const noexcept { return m_underruns.load(std::memory_order_relaxed); }
+     [[nodiscard]] uint64_t latencyDroppedFrames() const noexcept { return m_latencyDroppedFrames.load(std::memory_order_relaxed); }
+@@ -37,6 +45,9 @@ private:
+     size_t m_maxLatency;
+     size_t m_targetLatency;
+     double m_phase = 0.0; // fractional read position for resampling
++    bool m_twoStage = false;
++    double m_deadBand = 0.1, m_gentleDev = 0.05, m_knee = 0.0, m_strongDev = 0.05;
++    std::atomic<double> m_rateLow{1.0}, m_rateHigh{1.0};
+     std::atomic<size_t> m_readIndex{0};
+     std::atomic<size_t> m_writeIndex{0};
+     bool m_starving = true;
+@@ -49,6 +60,9 @@ private:
+ uint64_t spu2AudioPushedFrames();
+ uint64_t spu2AudioUnderruns();
+ uint64_t spu2AudioLatencyDroppedFrames();
++// Lowest and highest playback speed of the active ring since the last call (1.0 = normal; 0.95 = 5% slower, lower
++// pitch). For the perf log; resets on read. Both 1.0 when there is no ring.
++void spu2AudioTakeRateExtremes(double *lowest, double *highest);
+ 
+ // Plays SPU2 output through the host audio device.
+ class Spu2AudioOutput
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
 index 113b1b2..f467699 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
@@ -4333,7 +4715,7 @@ index 8590f14..d3a9013 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..ca7dea7 100644
+index e60e0ba..7335327 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -28,8 +28,31 @@
@@ -5158,7 +5540,7 @@ index e60e0ba..ca7dea7 100644
  
      std::thread gameThread([&]()
                             {
-@@ -2539,6 +3094,120 @@ void PS2Runtime::run()
+@@ -2539,6 +3094,122 @@ void PS2Runtime::run()
  
              }
          });
@@ -5262,10 +5644,12 @@ index e60e0ba..ca7dea7 100644
 +                    static uint64_t s_audioPushed = 0u, s_audioUnder = 0u, s_audioDrop = 0u;
 +                    const uint64_t aPushed = spu2AudioPushedFrames(), aUnder = spu2AudioUnderruns(),
 +                                   aDrop = spu2AudioLatencyDroppedFrames();
-+                    std::fprintf(stderr, "[perf] window %.1f fps | PS2 vblanks %.1f/s (60 = full speed) | audio %.0f/s underruns +%llu dropped +%llu\n",
++                    double aLow = 1.0, aHigh = 1.0; // Beta 2: music playback speed range (1.0 = normal; lower = slower and lower-pitched)
++                    spu2AudioTakeRateExtremes(&aLow, &aHigh);
++                    std::fprintf(stderr, "[perf] window %.1f fps | PS2 vblanks %.1f/s (60 = full speed) | audio %.0f/s underruns +%llu dropped +%llu | speed %.3f-%.3f\n",
 +                                 s_presents / secs, (vsync - s_vsyncStart) / secs, (aPushed - s_audioPushed) / secs,
 +                                 static_cast<unsigned long long>(aUnder - s_audioUnder),
-+                                 static_cast<unsigned long long>(aDrop - s_audioDrop));
++                                 static_cast<unsigned long long>(aDrop - s_audioDrop), aLow, aHigh);
 +                    s_audioPushed = aPushed;
 +                    s_audioUnder = aUnder;
 +                    s_audioDrop = aDrop;
@@ -5279,7 +5663,7 @@ index e60e0ba..ca7dea7 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2549,8 +3218,23 @@ void PS2Runtime::run()
+@@ -2549,8 +3220,23 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());
@@ -5305,7 +5689,7 @@ index e60e0ba..ca7dea7 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2564,7 +3248,14 @@ void PS2Runtime::run()
+@@ -2564,7 +3250,14 @@ void PS2Runtime::run()
              m_debugUiDrawCallback(*this, m_debugUiUserData);
          }
          EndDrawing();

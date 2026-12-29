@@ -1,6 +1,7 @@
 // Budokai 3 recomp: implementation of pcsx2gs_bridge.h on top of PCSX2's GS entry points (GS/GS.h).
 #include <cstdlib>
 #include "pcsx2gs_bridge.h"
+#include "gs_options_pcsx2.h"
 #include "Config.h"
 #include "GS/GS.h"
 #include "GS/GSPerfMon.h"
@@ -108,6 +109,7 @@ namespace pcsx2gs
             std::fprintf(stderr, "[pcsx2gs] upscale %gx; game fixes (half-pixel offset native, native scaling aggressive): %s\n",
                          config.UpscaleMultiplier, fix ? "on" : "off (PS2X_GS_GAMEFIX=0)");
         }
+        gs_options::applyFromEnv(config); // Beta 2: the player's FXAA, sharpening, anisotropic filtering and colours
         config.DisableShaderCache = options.cacheDir.empty();
         EmuConfig.GS = config;
         const auto openT0 = std::chrono::steady_clock::now();
@@ -693,7 +695,7 @@ namespace pcsx2gs
         if (!g_open || !g_gs_device)
             return false;
         // 1. Start copying this frame (same steps as PCSX2's screenshot: stretch into a colour target, then download).
-        if (GSTexture *const current = g_gs_device->GetCurrent())
+        if (GSTexture *const current = gs_options::sharpenForDownload(g_gs_device->GetCurrent()))
         {
             const u32 w = static_cast<u32>(current->GetWidth()), h = static_cast<u32>(current->GetHeight());
             if (!g_asyncRt || g_asyncRtW != w || g_asyncRtH != h)

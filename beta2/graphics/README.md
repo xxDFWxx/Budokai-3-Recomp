@@ -1,6 +1,26 @@
 # Beta 2 prep: graphics, colour and volume settings
 
-Chat-side prep for Beta 2 items 3 and 4 (see the project's beta2-plan.md). Nothing here is wired into the game yet.
+Chat-side prep for Beta 2 items 3 and 4 (see the project's beta2-plan.md). **Wired into the game on 29 Dec** (`gs_pcsx2/bridge/gs_options*`, and `player_settings*` inside `patches/all-runtime-changes.diff`); the copies here are the same files, kept for the test.
+
+## Measured on the Deck (29 Dec 2026)
+
+Off-screen, mains power, 16:10, 2x, one COM vs COM fight per stage and option. Average (lowest 5 seconds), 60 = full speed:
+
+| Option | World Tournament | Archipelago | Graphics chip busy |
+|---|---|---|---|
+| all off | 60.00 (60.0) | 59.97 (59.2) | 20% / 19% |
+| fxaa | 59.95 (59.0) | 59.91 (58.8) | 25% / 21% |
+| sharpen 50 | 59.97 (59.6) | 59.86 (59.4) | 24% / 22% |
+| anisotropic 16 | 59.85 (58.4) | 59.86 (58.0) | 22% / 19% |
+| colour 55/55/65/45 | 59.97 (59.4) | 59.86 (58.2) | 22% / 22% |
+| all of them | 59.97 (59.4) | 59.92 (59.2) | 23% / 26% |
+
+No clear cost: runs with everything off vary just as much (Archipelago averages 59.84-59.97, lowest 58.2-59.2), and the low window is nearly always the start of the fight, as in Beta 1 (57.6). One run each, so a cost under about 0.2 would not show.
+
+- Everything off: an Archipelago picture identical to Beta 1's, every pixel.
+- FXAA, sharpening and colour visibly change the picture. Anisotropic 16x changes it slightly, with no clear benefit seen; the pictures were not from the same moment.
+- settings.txt: widescreen, upscale, volume, fxaa, sharpen, sharpen_strength, anisotropic and saturation were read and used.
+- Not done: Dragon Universe overworld, Game Mode, battery, the maintainer's eyes.
 
 ## What's here
 
@@ -29,7 +49,6 @@ Defaults are the original look and full volume.
 - The field names and types exist at our pinned PCSX2 commit d6579d87 (`pcsx2/Config.h`), and the OpenGL renderer has FXAA, shade boost and CAS (`GSDeviceOGL.cpp`). Their shaders (`common/fxaa.fx`, `opengl/shadeboost.glsl`, `opengl/cas.glsl`, `common/ffx_cas.h`) are in the folders setup.sh already copies.
 - `gs_options_pcsx2.cpp` compiles (clang, syntax only) against PCSX2's headers at that commit with gs_pcsx2's include paths and defines.
 - The tests pass under AddressSanitizer and UBSan.
-- Not built into the game, not run on the Deck, nothing measured.
 
 ## Important: sharpening needs a hook
 
@@ -54,5 +73,5 @@ The launcher's Settings screen will need the same keys (writing settings.txt). N
 
 - `launcher/src/core/config.*`: the new keys, with the same validation as the game. They're written only when changed from the default (or already in the file), so Beta 1 style files stay as they were.
 - Settings has a new **Graphics and sound** page (screenshots in `screenshots/`). 33 new launcher tests; 138 of 138 pass, and the app builds.
-- **Don't ship this page before the game side is wired in:** until then the options are saved but do nothing in the game.
+- The game side is wired in on this branch since 29 Dec, so the page's options work. Not yet tried through the launcher itself.
 - The sound-sync switch (`PS2X_AUDIO_SYNC`, see beta2/audio) is deliberately not in the launcher yet. It's a test switch until xxDFWxx has listened to it.
