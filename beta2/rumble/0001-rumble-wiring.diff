@@ -1,0 +1,557 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index ec7e174..927ae7d 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -384,6 +384,8 @@ add_library(ps2_runtime STATIC
+     src/lib/ps2_audio_vag.cpp
+     src/lib/ps2_audio_stream.cpp
+     src/lib/player_settings.cpp
++    src/lib/host/rumble.cpp
++    src/lib/host/host_rumble.cpp
+     src/lib/gs/ps2_gs_memory.cpp
+     src/lib/gs/gs_frontend.cpp
+     src/lib/gs/gs_cpu_backend.cpp
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
+index a13c281..f439aeb 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
+@@ -1,5 +1,6 @@
+ #include "Common.h"
+ #include "Pad.h"
++#include "../../host/host_rumble.h"
+ namespace ps2_stackwatch { void check(uint32_t addr, uint32_t size, const char *what); }
+ 
+ namespace ps2_stubs
+@@ -679,6 +680,8 @@ namespace ps2_stubs
+             return;
+         }
+         ++s_readCount[traceIdx];
++        if (port == 0)
++            host_rumble::heartbeat(); // Beta 2: vibration stops if the game stops reading the pad
+         if (s_padTrace)
+         {
+             const uint32_t key = (static_cast<uint32_t>(data[1]) << 16) | (static_cast<uint32_t>(data[2]) << 8) | data[3];
+@@ -732,17 +735,34 @@ namespace ps2_stubs
+         setReturnS32(ctx, 0);
+     }
+ 
++    namespace
++    {
++        // scePadSetActAlign / scePadSetActDirect take (port, slot, const u_char data[6]).
++        bool readActBytes(uint8_t *rdram, R5900Context *ctx, host_rumble::ActBytes &out)
++        {
++            const uint8_t *src = getMemPtr(rdram, getRegU32(ctx, 6));
++            if (!src)
++                return false;
++            std::memcpy(out.b, src, sizeof out.b);
++            return true;
++        }
++    }
++
+     void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)rdram;
+         (void)runtime;
++        host_rumble::ActBytes align;
++        if (readActBytes(rdram, ctx, align))
++            host_rumble::setAlign(static_cast<int>(getRegU32(ctx, 4)), align); // Beta 2: vibration
+         setReturnS32(ctx, 1);
+     }
+ 
+     void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)rdram;
+         (void)runtime;
++        host_rumble::ActBytes data;
++        if (readActBytes(rdram, ctx, data))
++            host_rumble::setDirect(static_cast<int>(getRegU32(ctx, 4)), data); // Beta 2: vibration
+         setReturnS32(ctx, 1);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/host/host_rumble.cpp b/ps2xRuntime/src/lib/host/host_rumble.cpp
+new file mode 100644
+index 0000000..511c1b5
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/host_rumble.cpp
+@@ -0,0 +1,204 @@
++// Beta 2: controller vibration (see host_rumble.h).
++#include "host_rumble.h"
++
++#include "rumble.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++#if __has_include("raylib.h")
++#include "raylib.h"
++#define HOST_RUMBLE_HAS_RAYLIB 1
++#endif
++
++namespace host_rumble
++{
++    namespace
++    {
++        std::mutex g_mutex;
++        ActBytes g_align[2] = {{{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}, {{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}};
++        Motor g_game{};
++        std::atomic<int64_t> g_lastHeartbeatMs{0};
++        std::atomic<bool> g_paused{false};
++
++        int64_t nowMs()
++        {
++            using namespace std::chrono;
++            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
++        }
++
++        bool settingOn()
++        {
++            static const bool on = [] {
++                const char *v = std::getenv("PS2X_RUMBLE");
++                return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0));
++            }();
++            return on;
++        }
++
++        float settingStrength()
++        {
++            static const float s = [] {
++                const char *v = std::getenv("PS2X_RUMBLE_STRENGTH");
++                if (!v || !*v)
++                    return 1.0f;
++                const int n = std::atoi(v);
++                return (n < 0 ? 0 : n > 100 ? 100 : n) / 100.0f;
++            }();
++            return s;
++        }
++
++        bool trace()
++        {
++            static const bool t = std::getenv("PS2X_RUMBLE_TRACE") != nullptr;
++            return t;
++        }
++
++        // Render-thread state.
++        b3rumble::Rumble g_dev;
++        int64_t g_nextTryMs = 0;
++        bool g_reportedNone = false;
++        Motor g_sent{};
++        bool g_sentAny = false;
++    }
++
++    Motor decode(const ActBytes &align, const ActBytes &data)
++    {
++        Motor m;
++        bool any = false;
++        for (int i = 0; i < 6; ++i)
++        {
++            if (align.b[i] == 0)
++            {
++                m.smallOn = data.b[i] ? 1 : 0;
++                any = true;
++            }
++            else if (align.b[i] == 1)
++            {
++                m.large = data.b[i];
++                any = true;
++            }
++        }
++        if (!any)
++        {
++            m.smallOn = data.b[0] ? 1 : 0;
++            m.large = data.b[1];
++        }
++        return m;
++    }
++
++    Motor wanted(Motor game, bool enabled, bool paused, int64_t msSinceHeartbeat)
++    {
++        if (!enabled || paused || msSinceHeartbeat > kStaleMs)
++            return Motor{};
++        return game;
++    }
++
++    void setAlign(int port, const ActBytes &align)
++    {
++        if (port < 0 || port > 1)
++            return;
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_align[port] = align;
++    }
++
++    void setDirect(int port, const ActBytes &data)
++    {
++        if (port != 0)
++            return;
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_game = decode(g_align[0], data);
++        g_lastHeartbeatMs.store(nowMs(), std::memory_order_relaxed);
++    }
++
++    void heartbeat() { g_lastHeartbeatMs.store(nowMs(), std::memory_order_relaxed); }
++
++    void setPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
++
++    void pump()
++    {
++        if (!settingOn())
++            return;
++        const int64_t now = nowMs();
++        Motor game;
++        {
++            std::lock_guard<std::mutex> lock(g_mutex);
++            game = g_game;
++        }
++        const Motor want = wanted(game, true, g_paused.load(std::memory_order_relaxed),
++                                  now - g_lastHeartbeatMs.load(std::memory_order_relaxed));
++        const bool wantsBuzz = want.smallOn || want.large;
++
++        // Open a device the first time the game actually vibrates (so a game that never rumbles never touches
++        // /dev/input), then retry every 5 s if none was found (a controller may be plugged in later).
++        if (!g_dev.is_open())
++        {
++            if (!wantsBuzz || now < g_nextTryMs)
++                return;
++            g_nextTryMs = now + 5000;
++            std::string path;
++            std::string name;
++            if (const char *forced = std::getenv("PS2X_RUMBLE_DEV"))
++            {
++                path = forced;
++                name = forced;
++            }
++            else
++            {
++                const auto devs = b3rumble::list_rumble_devices();
++                std::string prefer;
++#ifdef HOST_RUMBLE_HAS_RAYLIB
++                if (IsGamepadAvailable(0))
++                    prefer = GetGamepadName(0);
++#endif
++                const int i = b3rumble::pick_device(devs, prefer);
++                if (i >= 0)
++                {
++                    path = devs[static_cast<size_t>(i)].path;
++                    name = devs[static_cast<size_t>(i)].name;
++                }
++            }
++            if (path.empty() || !g_dev.open(path))
++            {
++                if (!g_reportedNone)
++                {
++                    std::fprintf(stderr, "[rumble] no controller that can vibrate was found (or no permission); "
++                                         "the game runs normally without it\n");
++                    g_reportedNone = true;
++                }
++                return;
++            }
++            std::fprintf(stderr, "[rumble] using %s (%s), strength %d%%\n", name.c_str(), path.c_str(),
++                         static_cast<int>(settingStrength() * 100.0f + 0.5f));
++            g_sentAny = false;
++        }
++
++        if (!g_sentAny || want.smallOn != g_sent.smallOn || want.large != g_sent.large)
++        {
++            if (trace())
++                std::fprintf(stderr, "[rumble] small=%u large=%u\n", want.smallOn, want.large);
++            if (!g_dev.set(b3rumble::from_dualshock2(want.smallOn, want.large, settingStrength())))
++            {
++                // The controller went away (unplugged, Steam restarted its virtual pad): drop it and look again later.
++                std::fprintf(stderr, "[rumble] lost the controller; will look again\n");
++                g_dev.close();
++                g_nextTryMs = now + 2000;
++                g_reportedNone = false;
++                return;
++            }
++            g_sent = want;
++            g_sentAny = true;
++        }
++        else
++        {
++            g_dev.tick();
++        }
++    }
++
++    void shutdown() { g_dev.close(); }
++}
+diff --git a/ps2xRuntime/src/lib/host/host_rumble.h b/ps2xRuntime/src/lib/host/host_rumble.h
+new file mode 100644
+index 0000000..a1d73af
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/host_rumble.h
+@@ -0,0 +1,47 @@
++// Beta 2: controller vibration for the game (libpad "act align" / "act direct" -> Linux force feedback).
++//
++// The game's pad calls run on the guest thread; the device is opened and driven from the render thread, once a frame,
++// so nothing here blocks the game. Player 1 (port 0) only, like the rest of the host input.
++//
++// Settings (settings.txt / launcher): rumble = on | off (PS2X_RUMBLE), rumble_strength = 0-100 (PS2X_RUMBLE_STRENGTH).
++// Test only: PS2X_RUMBLE_DEV=/dev/input/eventN uses that device; PS2X_RUMBLE_TRACE=1 logs every motor change.
++#pragma once
++#include <cstdint>
++
++namespace host_rumble
++{
++    // The DualShock 2's six actuator bytes as libpad receives them.
++    struct ActBytes
++    {
++        uint8_t b[6] = {0, 0, 0, 0, 0, 0};
++    };
++
++    // scePadSetActAlign: align.b[i] says which actuator byte i of the act-direct data drives (0 = small motor,
++    // 1 = large motor, 0xFF = unused). Real libpad keeps it per port; so do we.
++    void setAlign(int port, const ActBytes &align);
++    // scePadSetActDirect: the game's motor bytes. Port 0 only; other ports are ignored.
++    void setDirect(int port, const ActBytes &data);
++    // Called from scePadRead: the game is still reading the pad. If the game stops reading (freeze, long load, quit),
++    // vibration stops after kStaleMs instead of buzzing on.
++    void heartbeat();
++    // The quick menu: true stops vibration and holds it off until false.
++    void setPaused(bool paused);
++
++    // Render thread, once a frame (after EndDrawing).
++    void pump();
++    // On exit: stop and release the device.
++    void shutdown();
++
++    // ---- pure helpers (unit tested) ----
++    struct Motor
++    {
++        uint8_t smallOn = 0; // 0 or 1
++        uint8_t large = 0;   // 0-255
++    };
++    // Picks the small and large motor values out of act-direct data using the align table. No align set yet (all
++    // 0xFF) means libpad's usual order: byte 0 small, byte 1 large.
++    Motor decode(const ActBytes &align, const ActBytes &data);
++    constexpr int64_t kStaleMs = 500;
++    // What the motors should do now.
++    Motor wanted(Motor game, bool enabled, bool paused, int64_t msSinceHeartbeat);
++}
+diff --git a/ps2xRuntime/src/lib/host/rumble.cpp b/ps2xRuntime/src/lib/host/rumble.cpp
+new file mode 100644
+index 0000000..0a1b797
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/rumble.cpp
+@@ -0,0 +1,126 @@
++#include "rumble.h"
++
++#include <fcntl.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <filesystem>
++
++namespace b3rumble {
++namespace {
++constexpr size_t kBits = sizeof(unsigned long) * 8;
++bool test_bit(const unsigned long* a, int bit) { return (a[bit / kBits] >> (bit % kBits)) & 1; }
++int64_t now_ms() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++std::string lower(std::string s) {
++    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    return s;
++}
++}  // namespace
++
++std::vector<Device> list_rumble_devices() {
++    std::vector<Device> out;
++    std::error_code ec;
++    std::vector<std::string> paths;
++    for (auto& e : std::filesystem::directory_iterator("/dev/input", ec)) {
++        const std::string n = e.path().filename().string();
++        if (n.rfind("event", 0) == 0) paths.push_back(e.path().string());
++    }
++    std::sort(paths.begin(), paths.end());
++    for (const auto& p : paths) {
++        bool writable = true;
++        int fd = ::open(p.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
++        if (fd < 0) { writable = false; fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK); }
++        if (fd < 0) continue;
++        unsigned long ff[(FF_CNT + kBits - 1) / kBits] = {};
++        char name[256] = {};
++        const bool ok = ioctl(fd, EVIOCGBIT(EV_FF, sizeof ff), ff) >= 0 && test_bit(ff, FF_RUMBLE);
++        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
++        ::close(fd);
++        if (ok) out.push_back({p, name, writable});
++    }
++    return out;
++}
++
++int pick_device(const std::vector<Device>& devs, const std::string& prefer) {
++    auto find = [&](auto pred) {
++        for (size_t i = 0; i < devs.size(); i++) if (devs[i].writable && pred(lower(devs[i].name))) return static_cast<int>(i);
++        return -1;
++    };
++    int i = -1;
++    if (!prefer.empty()) i = find([&](const std::string& n) { return n == lower(prefer); });
++    if (i < 0) i = find([](const std::string& n) { return n.find("x-box 360") != std::string::npos || n.find("steam virtual") != std::string::npos; });
++    if (i < 0) i = find([](const std::string& n) { return n.find("steam deck") != std::string::npos; });
++    if (i < 0) i = find([](const std::string&) { return true; });
++    return i;
++}
++
++Motors from_dualshock2(uint8_t small_on, uint8_t large, float strength) {
++    strength = std::clamp(strength, 0.0f, 1.0f);
++    Motors m;
++    m.strong = static_cast<uint16_t>(std::min(65535.0f, large * 257.0f * strength));
++    m.weak = small_on ? static_cast<uint16_t>(65535.0f * 0.75f * strength) : 0;  // the small motor is a fixed buzz
++    return m;
++}
++
++Rumble::~Rumble() { close(); }
++
++bool Rumble::open(const std::string& path) {
++    close();
++    fd_ = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
++    return fd_ >= 0;
++}
++
++bool Rumble::set(Motors m, int hold_ms) {
++    if (fd_ < 0) return false;
++    hold_ms_ = std::max(50, hold_ms);
++    if (m.strong == 0 && m.weak == 0) { stop(); return true; }
++    ff_effect e{};
++    e.type = FF_RUMBLE;
++    e.id = static_cast<int16_t>(effect_id_);  // -1 uploads a new one, otherwise updates ours in place
++    e.u.rumble.strong_magnitude = m.strong;
++    e.u.rumble.weak_magnitude = m.weak;
++    e.replay.length = static_cast<uint16_t>(hold_ms_);
++    if (ioctl(fd_, EVIOCSFF, &e) < 0) return false;
++    effect_id_ = e.id;
++    input_event ev{};
++    ev.type = EV_FF;
++    ev.code = static_cast<uint16_t>(effect_id_);
++    ev.value = 1;
++    if (write(fd_, &ev, sizeof ev) != static_cast<ssize_t>(sizeof ev)) return false;
++    cur_ = m;
++    last_ms_ = now_ms();
++    return true;
++}
++
++void Rumble::tick() {
++    if (fd_ < 0 || (cur_.strong == 0 && cur_.weak == 0)) return;
++    if (now_ms() - last_ms_ >= hold_ms_ / 2) set(cur_, hold_ms_);
++}
++
++void Rumble::stop() {
++    if (fd_ < 0) return;
++    if (effect_id_ >= 0) {
++        input_event ev{};
++        ev.type = EV_FF;
++        ev.code = static_cast<uint16_t>(effect_id_);
++        ev.value = 0;
++        (void)!write(fd_, &ev, sizeof ev);
++    }
++    cur_ = {};
++}
++
++void Rumble::close() {
++    if (fd_ < 0) return;
++    stop();
++    if (effect_id_ >= 0) ioctl(fd_, EVIOCRMFF, effect_id_);
++    ::close(fd_);
++    fd_ = -1;
++    effect_id_ = -1;
++}
++}  // namespace b3rumble
+diff --git a/ps2xRuntime/src/lib/host/rumble.h b/ps2xRuntime/src/lib/host/rumble.h
+new file mode 100644
+index 0000000..f60f318
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/rumble.h
+@@ -0,0 +1,45 @@
++// Beta 2 prep: controller vibration through Linux force feedback (evdev FF_RUMBLE), no new library.
++// GLFW (used by raylib, the game's window and input) has no rumble at all, so this talks to the kernel directly.
++// On the Steam Deck the "motors" are the touchpad haptics; both Steam's virtual Xbox pad (Game Mode) and the
++// hid-steam device ("Steam Deck") accept FF_RUMBLE.
++#pragma once
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace b3rumble {
++struct Device {
++    std::string path;   // /dev/input/eventN
++    std::string name;   // "Microsoft X-Box 360 pad 0", "Steam Deck", ...
++    bool writable = false;
++};
++// Every input device that says it can rumble.
++std::vector<Device> list_rumble_devices();
++// Which one to use: the one whose name matches 'prefer' (the gamepad name raylib reports), else Steam's virtual
++// pad, else the Deck itself, else the first writable one. -1 = none.
++int pick_device(const std::vector<Device>& devs, const std::string& prefer);
++
++// The PS2 DualShock 2 (libpad "act direct" bytes): actuator 0 = small motor, on/off; actuator 1 = large motor, 0-255.
++struct Motors { uint16_t strong = 0, weak = 0; };  // Linux magnitudes, 0-65535
++Motors from_dualshock2(uint8_t small_on, uint8_t large, float strength = 1.0f);
++
++class Rumble {
++public:
++    ~Rumble();
++    bool open(const std::string& path);
++    bool is_open() const { return fd_ >= 0; }
++    // Sets both motors. The effect lasts 'hold_ms' unless set() or tick() is called again, so a crashed or paused
++    // game never leaves the controller buzzing.
++    bool set(Motors m, int hold_ms = 250);
++    void tick();          // call each frame: refreshes a non-zero effect before it runs out
++    void stop();
++    void close();
++
++private:
++    int fd_ = -1;
++    int effect_id_ = -1;
++    Motors cur_{};
++    int64_t last_ms_ = 0;
++    int hold_ms_ = 250;
++};
++}  // namespace b3rumble
+diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
+index c44ec47..d270f1a 100644
+--- a/ps2xRuntime/src/lib/player_settings.cpp
++++ b/ps2xRuntime/src/lib/player_settings.cpp
+@@ -24,6 +24,8 @@ namespace player_settings
+             {"gamma", "PS2X_GAMMA", "50", Kind::Range, {}, 0, 100},
+             {"volume", "PS2X_VOLUME", "100", Kind::Range, {}, 0, 100},
+             {"sound_timing", "PS2X_AUDIO_SYNC", "steady", Kind::Choice, {"steady", "low_delay", "smooth200", "smooth150", "classic"}},
++            {"rumble", "PS2X_RUMBLE", "on", Kind::Choice, {"on", "off"}},
++            {"rumble_strength", "PS2X_RUMBLE_STRENGTH", "100", Kind::Range, {}, 0, 100},
+         };
+         return k;
+     }
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 7335327..20af7a5 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -32,6 +32,7 @@
+ #include <unordered_map>
+ #include <sstream>
+ #include <functional>
++#include "host/host_rumble.h"
+ extern std::function<uint32_t(uint8_t *, uint32_t)> g_ps2GsReadBack; // ps2_memory.cpp (VIF1 transfers to memory)
+ namespace gs_pcsx2_mirror { void setReadBackKind(int kind); } // gs/gs_pcsx2_mirror.cpp
+ namespace ps2_vu1_thread
+@@ -3251,6 +3252,7 @@ void PS2Runtime::run()
+         }
+         EndDrawing();
+         ps2PadLatchHostInput();
++        host_rumble::pump(); // Beta 2: vibration
+ 
+         if (ps2WarmupSeconds() > 0.0 && GetTime() >= ps2WarmupSeconds())
+         {
+@@ -3271,6 +3273,7 @@ void PS2Runtime::run()
+     {
+         gameThread.join();
+     }
++    host_rumble::shutdown();
+ 
+     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+     {

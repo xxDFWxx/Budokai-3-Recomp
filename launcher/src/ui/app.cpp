@@ -184,6 +184,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "start") go(Screen::Start);
     else if (name == "settings") go(Screen::Settings);
     else if (name == "options") go(Screen::GameOptions);
+    else if (name == "options-end") go(Screen::GameOptions, 10);
     else if (name == "buildloc") go(Screen::BuildLocation);
     else if (name == "update") go(Screen::UpdateOffer);
     else if (name == "saves") go(Screen::Saves);
@@ -819,7 +820,7 @@ void App::draw_settings() {
     std::vector<Ui::Item> items = {
         {"Picture shape", ws[wi].label, true, true, ws[wi].detail},
         {"Resolution", up[ui].label, true, true, up[ui].detail},
-        {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, volume and sound timing"},
+        {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, sound and vibration"},
         {"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"},
         {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
         {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},

@@ -24,6 +24,8 @@ namespace player_settings
             {"gamma", "PS2X_GAMMA", "50", Kind::Range, {}, 0, 100},
             {"volume", "PS2X_VOLUME", "100", Kind::Range, {}, 0, 100},
             {"sound_timing", "PS2X_AUDIO_SYNC", "steady", Kind::Choice, {"steady", "low_delay", "smooth200", "smooth150", "classic"}},
+            {"rumble", "PS2X_RUMBLE", "on", Kind::Choice, {"on", "off"}},
+            {"rumble_strength", "PS2X_RUMBLE_STRENGTH", "100", Kind::Range, {}, 0, 100},
         };
         return k;
     }

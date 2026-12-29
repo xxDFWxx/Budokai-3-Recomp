@@ -260,6 +260,18 @@ static void test_config_beta2() {
     CHECK(steady.find("sound_timing = steady") != std::string::npos && !parse_picture_settings(steady).low_delay);
     CHECK(parse_picture_settings("sound_timing = classic\n").low_delay && !parse_picture_settings("sound_timing = smooth200\n").low_delay);
     CHECK(!parse_picture_settings("sound_timing = fast\n").low_delay);  // bad value: default
+    // Beta 2: vibration (default on, full strength; written only when changed).
+    PictureSettings r;
+    CHECK(r.rumble && r.rumble_strength == 100 && option_value_label(r, "rumble") == "On");
+    CHECK(render_picture_settings(beta1, r).find("rumble") == std::string::npos);
+    step_option(r, "rumble", +1);
+    step_option(r, "rumble_strength", -1);
+    const std::string vib = render_picture_settings(beta1, r);
+    CHECK(vib.find("rumble = off") != std::string::npos && vib.find("rumble_strength = 90") != std::string::npos);
+    const PictureSettings back = parse_picture_settings(vib);
+    CHECK(!back.rumble && back.rumble_strength == 90);
+    CHECK(parse_picture_settings("rumble = maybe\nrumble_strength = 400\n").rumble &&
+          parse_picture_settings("rumble = maybe\nrumble_strength = 400\n").rumble_strength == 100);
     // A fresh file with changed values includes them.
     PictureSettings f; f.gamma = 45;
     CHECK(parse_picture_settings(render_picture_settings("", f)).gamma == 45);

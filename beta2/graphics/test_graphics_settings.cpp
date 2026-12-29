@@ -90,6 +90,11 @@ int main()
     CHECK(resolved("sound_timing = low_delay\n", {}, "sound_timing") == "low_delay");
     CHECK(resolved("sound_timing = fast\n", {}, "sound_timing") == "steady");
     CHECK(resolved("sound_timing = low_delay\n", {{"PS2X_AUDIO_SYNC", "classic"}}, "sound_timing") == "classic"); // launch option wins
+    CHECK(resolved("", {}, "rumble") == "on" && resolved("", {}, "rumble_strength") == "100");
+    CHECK(resolved("rumble = off\nrumble_strength = 40\n", {}, "rumble") == "off");
+    CHECK(resolved("rumble = off\nrumble_strength = 40\n", {}, "rumble_strength") == "40");
+    CHECK(resolved("rumble = yes\nrumble_strength = 140\n", {}, "rumble_strength") == "100");
+    CHECK(resolved("rumble = yes\n", {}, "rumble") == "on");
     CHECK(resolved("", {{"PS2X_AUDIO_SYNC", "smooth150"}}, "sound_timing") == "smooth150");
 
     // Invalid line after a valid one keeps the valid one (Beta 1 behaviour); last valid line wins.

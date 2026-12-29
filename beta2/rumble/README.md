@@ -1,6 +1,6 @@
 # Beta 2 prep: vibration (rumble)
 
-Written in chat on 2026-12-24. Not used by the game yet. **Test on the Deck first**, then wire it in.
+Written in chat on 2026-12-24; **wired into the game in chat on 2026-12-29** (`0001-rumble-wiring.diff`, below). Not in `patches/all-runtime-changes.diff` yet: the Deck folds it in after the 2-minute test.
 
 ## Why this exists
 The game uses raylib on GLFW, and GLFW has no rumble at all. This talks to Linux force feedback directly (`FF_RUMBLE`
@@ -34,3 +34,42 @@ gives the active user access to its virtual pad).
 - Choose the device with `pick_device(list_rumble_devices(), <raylib's GetGamepadName(0)>)`.
 - Settings: `rumble = on/off` and a strength (0-100%) in settings.txt and the launcher's Settings; Steam's own
   "Game rumble" switch also applies on the Deck.
+
+
+## The wiring patch (chat, 29 Dec): `0001-rumble-wiring.diff`
+
+Applies on top of `patches/all-runtime-changes.diff` (checked against PS2Recomp a25c97a). Budokai 3 uses libpad's
+`scePadSetActAlign` / `scePadSetActDirect` (both in `config/budokai3_ee_v6.toml`), not libvib.
+
+- `Kernel/Stubs/Pad.cpp`: the two calls now read the game's six actuator bytes and hand them to `host/host_rumble`.
+  The align table is kept per port, as libpad does; only player 1 (port 0) drives the controller.
+- `host/host_rumble.*`: works out small motor (on/off) and large motor (0-255) from the align table, then the render
+  thread applies it once a frame (`pump()` after `EndDrawing()`), so the game thread never touches `/dev/input`.
+  - The device is opened the first time the game actually vibrates, chosen with `pick_device()` and raylib's gamepad
+    name; if none, one line in the log and the game carries on. It looks again every 5 s (controller plugged in later)
+    and drops a controller that goes away.
+  - Vibration stops if the game stops reading the pad for 500 ms (freeze, long load), and `setPaused(true)` holds it off
+    (for the quick menu). The effect itself also runs out after 250 ms unless refreshed, so a crash can't leave it buzzing.
+  - Settings: `rumble = on|off` (default on) and `rumble_strength = 0-100` (default 100) in settings.txt, as
+    PS2X_RUMBLE / PS2X_RUMBLE_STRENGTH. The launcher's Graphics and sound screen has Vibration and Vibration strength.
+  - Test aids: `PS2X_RUMBLE_TRACE=1` logs every motor change; `PS2X_RUMBLE_DEV=/dev/input/eventN` forces a device.
+- `rumble.*` copied unchanged into `ps2xRuntime/src/lib/host/`.
+
+Checked in chat: `Pad.cpp`, `ps2_runtime.cpp`, `player_settings.cpp`, `host_rumble.cpp` and `rumble.cpp` compile
+(g++, C++20, -Wall, no warnings); `test_host_rumble.cpp` 11/11 (align decoding, off/paused/stale rules, strength, no-device
+path); settings reader 143/143; launcher 194/194. **Not checked:** a full game build, and whether the Deck buzzes and how it
+feels (no controller here).
+
+### For the Deck (about 30 minutes plus 2 minutes of play-testing)
+1. Step 1 above (`rumble_test`), Desktop Mode and Game Mode. If nothing buzzes in either, stop: Beta 2 ships without
+   vibration and this patch stays out.
+2. Apply `0001-rumble-wiring.diff` on top of the runtime changes, build the game with `PS2X_RUMBLE_TRACE=1`, and start a
+   fight. Check the log shows `[rumble] using ...` and motor changes on hits and supers.
+3. The player, in Game Mode: a fight with Vibration on, then at strength 50, then off. Does it feel right, too strong,
+   too weak, or annoying? If it's unpleasant at any strength, set the default to `off` (one line in
+   `player_settings.cpp` and `launcher/src/core/config.h`).
+4. If good: fold the patch into `patches/all-runtime-changes.diff` and record the results here.
+
+Note: the launcher's two Vibration rows are already on beta2-prep. Until the patch is folded in, the game ignores the two
+keys (one "[settings] unknown key" line in the log). If vibration is dropped, remove the rows (two lines in
+`game_option_rows()` in `launcher/src/core/config.cpp`).

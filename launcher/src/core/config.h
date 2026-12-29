@@ -21,6 +21,8 @@ struct PictureSettings {
     int brightness = 50, contrast = 50, saturation = 50, gamma = 50;  // 0..100, 50 = unchanged
     int volume = 100;                // 0..100
     bool low_delay = false;          // sound_timing: false = steady (200 ms queued), true = low_delay (100 ms, as Beta 1)
+    bool rumble = true;              // vibration on/off
+    int rumble_strength = 100;       // 0..100
 };
 struct Choice { std::string value, label, detail; };
 const std::vector<Choice>& widescreen_choices();
