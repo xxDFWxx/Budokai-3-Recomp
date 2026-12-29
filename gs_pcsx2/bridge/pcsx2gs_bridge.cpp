@@ -109,7 +109,7 @@ namespace pcsx2gs
             std::fprintf(stderr, "[pcsx2gs] upscale %gx; game fixes (half-pixel offset native, native scaling aggressive): %s\n",
                          config.UpscaleMultiplier, fix ? "on" : "off (PS2X_GS_GAMEFIX=0)");
         }
-        gs_options::applyFromEnv(config); // Beta 2: the player's FXAA, sharpening, anisotropic filtering and colours
+        gs_options::applyFromEnv(config); // Beta 2: the player's FXAA, sharpening and colours
         config.DisableShaderCache = options.cacheDir.empty();
         EmuConfig.GS = config;
         const auto openT0 = std::chrono::steady_clock::now();

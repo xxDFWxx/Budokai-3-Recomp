@@ -1,4 +1,8 @@
-# Proposed runtime fixes (not yet in the build)
+# Proposed runtime fixes
+
+**Decided (maintainer, 29 Dec 2026):** 0008 is taken: it is now part of `../all-runtime-changes.diff` (Beta 2); don't apply it
+again. 0009 is skipped (Budokai 3 never uses that path) and 0010 is skipped (no gain); the generator option
+`VU1_S3_HORIZON` stays off. The files stay here for reference. The text below is from before the decision.
 
 Found on 2026-12-25 by comparing our runtime with upstream PS2Recomp (commits after our base a25c97a) and with
 the runtime patch series vendored by TheSlackbringer/dbziw-recomp (GPL-3.0). Each patch applies on top of

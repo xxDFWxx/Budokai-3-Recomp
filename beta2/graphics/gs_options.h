@@ -11,7 +11,7 @@
 //      (it downloads GetCurrent() instead), so without this hook "sharpen = on" would silently do nothing. See
 //      gs_options::sharpenForDownload().
 //   FXAA and the colour controls (shade boost) need no hook: PCSX2 applies them inside GSRenderer::Merge, i.e. to
-//   GetCurrent(), which is what the bridge downloads. Anisotropic filtering applies to texture sampling.
+//   GetCurrent(), which is what the bridge downloads.
 #pragma once
 
 #include <string>
@@ -26,17 +26,16 @@ namespace gs_options
         bool fxaa = false;
         bool sharpen = false;
         int sharpenStrength = 50; // 0..100 -> CAS_Sharpness (PCSX2 uses it as strength * 0.01)
-        int anisotropy = 0;       // 0 (off), 2, 4, 8, 16 -> MaxAnisotropy
         int brightness = 50, contrast = 50, saturation = 50, gamma = 50; // ShadeBoost_* (50 = unchanged)
         bool shadeBoost() const { return brightness != 50 || contrast != 50 || saturation != 50 || gamma != 50; }
     };
 
-    // Reads PS2X_FXAA, PS2X_SHARPEN, PS2X_SHARPEN_STRENGTH, PS2X_ANISOTROPIC, PS2X_BRIGHTNESS, PS2X_CONTRAST,
+    // Reads PS2X_FXAA, PS2X_SHARPEN, PS2X_SHARPEN_STRENGTH, PS2X_BRIGHTNESS, PS2X_CONTRAST,
     // PS2X_SATURATION, PS2X_GAMMA. Anything missing or invalid keeps the default (the original look).
     template <typename GetEnv>
     Values read(GetEnv getenvFn);
 
-    // One line for the log, e.g. "fxaa off, sharpen on (60), anisotropic 8x, colour 50/55/60/50".
+    // One line for the log, e.g. "fxaa off, sharpen on (60), colour 50/55/60/50".
     std::string describe(const Values &v);
 }
 

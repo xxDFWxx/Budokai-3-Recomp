@@ -18,7 +18,6 @@ struct PictureSettings {
     bool fxaa = false;
     bool sharpen = false;
     int sharpen_strength = 50;       // 0..100
-    int anisotropic = 0;             // 0 (off), 2, 4, 8, 16
     int brightness = 50, contrast = 50, saturation = 50, gamma = 50;  // 0..100, 50 = unchanged
     int volume = 100;                // 0..100
 };

@@ -37,14 +37,6 @@ namespace gs_options
         onOff("PS2X_FXAA", v.fxaa);
         onOff("PS2X_SHARPEN", v.sharpen);
         detail::number(getenvFn("PS2X_SHARPEN_STRENGTH"), 0, 100, v.sharpenStrength);
-        if (const char *a = getenvFn("PS2X_ANISOTROPIC"))
-        {
-            int n = 0;
-            if (std::strcmp(a, "off") == 0)
-                v.anisotropy = 0;
-            else if (detail::number(a, 2, 16, n) && (n == 2 || n == 4 || n == 8 || n == 16))
-                v.anisotropy = n;
-        }
         detail::number(getenvFn("PS2X_BRIGHTNESS"), 0, 100, v.brightness);
         detail::number(getenvFn("PS2X_CONTRAST"), 0, 100, v.contrast);
         detail::number(getenvFn("PS2X_SATURATION"), 0, 100, v.saturation);

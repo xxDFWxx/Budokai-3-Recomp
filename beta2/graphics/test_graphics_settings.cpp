@@ -65,7 +65,6 @@ int main()
     CHECK(resolved("", {}, "fxaa") == "off");
     CHECK(resolved("", {}, "sharpen") == "off");
     CHECK(resolved("", {}, "sharpen_strength") == "50");
-    CHECK(resolved("", {}, "anisotropic") == "off");
     CHECK(resolved("", {}, "brightness") == "50");
     CHECK(resolved("", {}, "gamma") == "50");
     CHECK(resolved("", {}, "volume") == "100");
@@ -84,8 +83,7 @@ int main()
     // Choices.
     CHECK(resolved("fxaa = on\n", {}, "fxaa") == "on");
     CHECK(resolved("fxaa = ON\n", {}, "fxaa") == "off"); // values are case-sensitive, as in Beta 1
-    CHECK(resolved("anisotropic = 8\n", {}, "anisotropic") == "8");
-    CHECK(resolved("anisotropic = 3\n", {}, "anisotropic") == "off");
+    CHECK(resolved("anisotropic = 8\nfxaa = on\n", {}, "fxaa") == "on"); // a key that no longer exists is skipped
 
     // Invalid line after a valid one keeps the valid one (Beta 1 behaviour); last valid line wins.
     CHECK(resolved("volume = 40\nvolume = loud\n", {}, "volume") == "40");
@@ -116,19 +114,19 @@ int main()
     // gs_options::read
     {
         auto v = gs_options::read(envOf({}));
-        CHECK(!v.fxaa && !v.sharpen && v.sharpenStrength == 50 && v.anisotropy == 0 && !v.shadeBoost());
+        CHECK(!v.fxaa && !v.sharpen && v.sharpenStrength == 50 && !v.shadeBoost());
         auto w = gs_options::read(envOf({{"PS2X_FXAA", "on"}, {"PS2X_SHARPEN", "on"}, {"PS2X_SHARPEN_STRENGTH", "70"},
-                                         {"PS2X_ANISOTROPIC", "16"}, {"PS2X_SATURATION", "60"}}));
-        CHECK(w.fxaa && w.sharpen && w.sharpenStrength == 70 && w.anisotropy == 16);
+                                         {"PS2X_SATURATION", "60"}}));
+        CHECK(w.fxaa && w.sharpen && w.sharpenStrength == 70);
         CHECK(w.shadeBoost() && w.saturation == 60 && w.brightness == 50);
-        auto bad = gs_options::read(envOf({{"PS2X_ANISOTROPIC", "3"}, {"PS2X_GAMMA", "150"}, {"PS2X_FXAA", "1"}}));
-        CHECK(bad.anisotropy == 0 && bad.gamma == 50 && !bad.fxaa);
+        auto bad = gs_options::read(envOf({{"PS2X_GAMMA", "150"}, {"PS2X_FXAA", "1"}}));
+        CHECK(bad.gamma == 50 && !bad.fxaa);
         auto zero = gs_options::read(envOf({{"PS2X_BRIGHTNESS", "50"}, {"PS2X_CONTRAST", "50"}}));
         CHECK(!zero.shadeBoost()); // all at 50: shade boost stays off (no extra pass)
         auto lead = gs_options::read(envOf({{"PS2X_BRIGHTNESS", "075"}}));
         CHECK(lead.brightness == 75);
-        CHECK(gs_options::describe(w) == "fxaa on, sharpen on (70), anisotropic 16x, colour 50/50/60/50 (brightness/contrast/saturation/gamma)");
-        CHECK(gs_options::describe(v) == "fxaa off, sharpen off, anisotropic off, colour unchanged");
+        CHECK(gs_options::describe(w) == "fxaa on, sharpen on (70), colour 50/50/60/50 (brightness/contrast/saturation/gamma)");
+        CHECK(gs_options::describe(v) == "fxaa off, sharpen off, colour unchanged");
     }
 
     // Every key's default is valid, and every env name is unique.

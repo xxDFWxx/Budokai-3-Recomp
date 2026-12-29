@@ -18,8 +18,8 @@ Off-screen, mains power, 16:10, 2x, one COM vs COM fight per stage and option. A
 No clear cost: runs with everything off vary just as much (Archipelago averages 59.84-59.97, lowest 58.2-59.2), and the low window is nearly always the start of the fight, as in Beta 1 (57.6). One run each, so a cost under about 0.2 would not show.
 
 - Everything off: an Archipelago picture identical to Beta 1's, every pixel.
-- FXAA, sharpening and colour visibly change the picture. Anisotropic 16x changes it slightly, with no clear benefit seen; the pictures were not from the same moment.
-- settings.txt: widescreen, upscale, volume, fxaa, sharpen, sharpen_strength, anisotropic and saturation were read and used.
+- FXAA, sharpening and colour visibly change the picture. Anisotropic 16x showed no clear benefit, so the maintainer dropped it (29 Dec): it is out of the settings, the launcher and the renderer glue. An old `anisotropic` line in settings.txt is ignored.
+- settings.txt: widescreen, upscale, volume, fxaa, sharpen, sharpen_strength and saturation were read and used.
 - Not done: Dragon Universe overworld, Game Mode, battery, the maintainer's eyes.
 
 ## What's here
@@ -29,7 +29,7 @@ No clear cost: runs with everything off vary just as much (Archipelago averages 
 | `player_settings.h/.cpp`, `player_settings_resolve.inl` | settings.txt reader, table-driven. Replaces the two-key table in `ps2ApplySettingsFile()` (patches/all-runtime-changes.diff). Same names, choices, defaults, environment variables and precedence for `widescreen` and `upscale`. |
 | `gs_options.h/.cpp`, `gs_options_read.inl` | Turns the environment variables into plain values, plus a log line. No PCSX2 needed. |
 | `gs_options_pcsx2.h/.cpp` | The two PCSX2-facing calls: `applyFromEnv(config)` and `sharpenForDownload(tex)`. |
-| `test_graphics_settings.cpp` | 110 checks: the old keys unchanged, defaults, ranges, choices, messages, launch-option precedence, the values handed to PCSX2. |
+| `test_graphics_settings.cpp` | 97 checks: the old keys unchanged, defaults, ranges, choices, messages, launch-option precedence, the values handed to PCSX2. |
 
 ## New settings.txt keys
 
@@ -38,7 +38,6 @@ No clear cost: runs with everything off vary just as much (Archipelago averages 
 | `fxaa` | off, on | off | PS2X_FXAA | `FXAA` |
 | `sharpen` | off, on | off | PS2X_SHARPEN | `CASMode` (SharpenOnly / Disabled) |
 | `sharpen_strength` | 0–100 | 50 | PS2X_SHARPEN_STRENGTH | `CAS_Sharpness` |
-| `anisotropic` | off, 2, 4, 8, 16 | off | PS2X_ANISOTROPIC | `MaxAnisotropy` |
 | `brightness`, `contrast`, `saturation`, `gamma` | 0–100 | 50 | PS2X_BRIGHTNESS, …_CONTRAST, …_SATURATION, …_GAMMA | `ShadeBoost_*`; `ShadeBoost` is turned on only when one isn't 50 |
 | `volume` | 0–100 | 100 | PS2X_VOLUME | (not PCSX2: raylib, see below) |
 
@@ -62,7 +61,7 @@ PCSX2 applies FXAA and shade boost in `GSRenderer::Merge`, to `GetCurrent()`. Th
    - `readFrameAsync()`: change `if (GSTexture *const current = g_gs_device->GetCurrent())` to `if (GSTexture *current = gs_options::sharpenForDownload(g_gs_device->GetCurrent()))`. SharpenOnly keeps the size, so nothing downstream changes.
    - `readFrame()` (the synchronous path) needs the same change if it's ever used with sharpening on.
 3. **Volume.** In `ps2_audio_stream.cpp` (`Impl::start()`, after `LoadAudioStream` succeeds, line 181 at the pinned PS2Recomp commit), add `SetAudioStreamVolume(stream, volume / 100.0f);` with `volume` read from `PS2X_VOLUME` (0–100, default 100). raylib allows calling it again at any time, which is what the quick menu needs for live changes.
-4. **Quick menu (later).** FXAA, shade boost and CAS read `GSConfig` every frame, so the quick menu can change them live by updating `EmuConfig.GS`/`GSConfig`. Anisotropic filtering may need the texture cache cleared or a renderer reopen to apply; test before promising it live.
+4. **Quick menu (later).** FXAA, shade boost and CAS read `GSConfig` every frame, so the quick menu can change them live by updating `EmuConfig.GS`/`GSConfig`.
 5. **Measure** each option at 16:10 and 2x on World Tournament, Archipelago and the Dragon Universe overworld. Drop or restrict any that cost 60 fps. Expect CAS and FXAA to cost the most, since each is an extra full-screen pass.
 
 ## Launcher
@@ -72,6 +71,6 @@ The launcher's Settings screen will need the same keys (writing settings.txt). N
 ## Launcher side (done on beta2-prep, 27 Dec)
 
 - `launcher/src/core/config.*`: the new keys, with the same validation as the game. They're written only when changed from the default (or already in the file), so Beta 1 style files stay as they were.
-- Settings has a new **Graphics and sound** page (screenshots in `screenshots/`). 33 new launcher tests; 138 of 138 pass, and the app builds.
+- Settings has a new **Graphics and sound** page (screenshots in `screenshots/`). 138 of 138 launcher tests passed (141 of 141 on 29 Dec, after dropping anisotropic).
 - The game side is wired in on this branch since 29 Dec, so the page's options work. Not yet tried through the launcher itself.
 - The sound-sync switch (`PS2X_AUDIO_SYNC`, see beta2/audio) is deliberately not in the launcher yet. It's a test switch until xxDFWxx has listened to it.

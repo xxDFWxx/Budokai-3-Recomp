@@ -78,7 +78,7 @@ Three more small edits:
 - While open: the game gets **no input**. It's paused anyway, but this guards the moments between request and checkpoint. The panel reads the pad itself.
 - Close ("Back to game" or B): `audio.setPaused(false)` → `scheduler.requestPause(false)` → `combo.panel_closed()`, so the closing press doesn't reach the game.
 - "Quit to the launcher": `requestStop()`. The pause wait already wakes on stop.
-- Draw with the debug-UI hook (or a small raylib overlay in the same place), over the last frame. Settings that apply live: volume (`SetAudioStreamVolume`), FXAA, shade boost and CAS (they read `GSConfig` each frame). Others (resolution, widescreen, anisotropic filtering) say "applies next start".
+- Draw with the debug-UI hook (or a small raylib overlay in the same place), over the last frame. Settings that apply live: volume (`SetAudioStreamVolume`), FXAA, shade boost and CAS (they read `GSConfig` each frame). Others (resolution, widescreen) say "applies next start".
 - The perf log will show 0 vblanks/s while paused. Print `[perf] paused` instead, so logs aren't misread.
 
 ## Risks to test

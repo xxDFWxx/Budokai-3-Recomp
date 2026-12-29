@@ -17,7 +17,6 @@ namespace gs_options
         config.FXAA = v.fxaa;
         config.CASMode = v.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled; // never SharpenAndResize: costs speed
         config.CAS_Sharpness = static_cast<u8>(v.sharpenStrength);
-        config.MaxAnisotropy = static_cast<u8>(v.anisotropy);
         config.ShadeBoost = v.shadeBoost();
         config.ShadeBoost_Brightness = static_cast<u8>(v.brightness);
         config.ShadeBoost_Contrast = static_cast<u8>(v.contrast);

@@ -30,7 +30,6 @@ const std::vector<OptionRow>& game_option_rows() {
         {"sharpen", "Sharpening", "Crisper edges (AMD CAS). Off is the original look"},
         {"sharpen_strength", "Sharpening strength", "How strong the sharpening is, when it's on"},
         {"fxaa", "Smooth edges (FXAA)", "Softens jagged edges a little"},
-        {"anisotropic", "Texture filtering", "Sharper floors and walls at an angle"},
         {"brightness", "Brightness", "50 is the original"},
         {"contrast", "Contrast", "50 is the original"},
         {"saturation", "Colour strength", "50 is the original"},
@@ -53,7 +52,6 @@ static int* int_field(PictureSettings& s, const std::string& key) {
 std::string option_value_label(const PictureSettings& s, const std::string& key) {
     if (key == "sharpen") return s.sharpen ? "On" : "Off";
     if (key == "fxaa") return s.fxaa ? "On" : "Off";
-    if (key == "anisotropic") return s.anisotropic ? std::to_string(s.anisotropic) + "x" : "Off";
     if (int* v = int_field(const_cast<PictureSettings&>(s), key)) return std::to_string(*v);
     return "";
 }
@@ -62,13 +60,6 @@ void step_option(PictureSettings& s, const std::string& key, int direction) {
     const int d = direction > 0 ? 1 : -1;
     if (key == "sharpen") { s.sharpen = !s.sharpen; return; }
     if (key == "fxaa") { s.fxaa = !s.fxaa; return; }
-    if (key == "anisotropic") {
-        static const int steps[] = {0, 2, 4, 8, 16};
-        int i = 0;
-        while (i < 4 && steps[i] != s.anisotropic) ++i;
-        s.anisotropic = steps[std::clamp(i + d, 0, 4)];
-        return;
-    }
     if (int* v = int_field(s, key)) {
         const int step = key == "volume" ? 10 : 5;
         *v = std::clamp(*v + d * step, 0, 100);
@@ -113,10 +104,6 @@ PictureSettings parse_picture_settings(const std::string& text) {
         if (key == "upscale" && (v == "1" || v == "2" || v == "3")) s.upscale = v[0] - '0';
         if (key == "fxaa" && (v == "on" || v == "off")) s.fxaa = v == "on";
         if (key == "sharpen" && (v == "on" || v == "off")) s.sharpen = v == "on";
-        if (key == "anisotropic") {
-            if (v == "off") s.anisotropic = 0;
-            else if (v == "2" || v == "4" || v == "8" || v == "16") s.anisotropic = std::atoi(v.c_str());
-        }
         if (int* f = int_field(s, key)) parse_percent(v, f);
     }
     return s;
@@ -130,7 +117,6 @@ std::vector<Line> beta2_lines(const PictureSettings& s) {
         {"fxaa", s.fxaa ? "on" : "off", !s.fxaa, "off or on: smooths jagged edges"},
         {"sharpen", s.sharpen ? "on" : "off", !s.sharpen, "off or on: sharper picture (CAS)"},
         {"sharpen_strength", std::to_string(s.sharpen_strength), s.sharpen_strength == 50, "0 to 100, when sharpen is on"},
-        {"anisotropic", s.anisotropic ? std::to_string(s.anisotropic) : "off", s.anisotropic == 0, "off, 2, 4, 8 or 16: texture filtering"},
         {"brightness", std::to_string(s.brightness), s.brightness == 50, "0 to 100, 50 is the original"},
         {"contrast", std::to_string(s.contrast), s.contrast == 50, "0 to 100, 50 is the original"},
         {"saturation", std::to_string(s.saturation), s.saturation == 50, "0 to 100, 50 is the original"},

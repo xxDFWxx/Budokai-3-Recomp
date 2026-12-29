@@ -17,7 +17,7 @@ Off-screen, mains power, 16:10, 2x. "Speed" is the music's lowest playback speed
 
 Small dips are all but hidden by smooth200 and much reduced by smooth150. A dip below 59 still reaches the 5% limit in every mode; few such windows were seen with the smooth modes.
 
-**Opening movie with other programs loading the processor** (average 58.5-59.0, close to but milder than the tester's session at 57; two runs of 95 s each):
+**Opening movie with the game slipping often** (average 58.5-59.0, milder than the tester's session at 57; two runs of 95 s each). Correction: these runs had busy programs beside them *and* recorded their sound to the SD card the movie is read from, so part of the slips were storage pauses, not processor load. The comparison between the modes still holds:
 
 | | classic | smooth150 | smooth200 |
 |---|---|---|---|
@@ -26,7 +26,11 @@ Small dips are all but hidden by smooth200 and much reduced by smooth150. A dip 
 
 So a larger queue removes most gaps, but **not** the lower pitch, when the game stays slow for a long time. That needs the slowdown itself fixed, or time-stretching.
 
-No sound was dropped in any fight run. Not done: listening (is the sound late on hits at 150 or 200 ms?), Game Mode, battery.
+**Where the sound breaks (ending movie, 29 Dec).** The sound the game itself makes (PS2X_AUDIO_CAPTURE) matched the original track in every run: no gap, no drift. All damage happens in the queue to the sound device when the game pauses. Disc reads run on the game thread, so a storage pause stops the game: with something writing to the same SD card, the movie slipped every 30 s (2-9 gaps in two classic runs, 0 in one smooth200 run); with nothing writing, it ran at 60.00 with 0 gaps. The log now says `[disc] slow read: N KB took M ms` when a read takes longer than a frame. In the tester's own ending the two real gaps (81 and 92 ms) match the log's 2 underruns; the rest is the music running about 1% slow while the queue refills. What paused the game there is not known yet.
+
+`dropped` in the [perf] line now also counts sound lost because the queue was full (before, it was thrown away uncounted).
+
+No sound was dropped in any fight run (by the old counter). Not done: listening (is the sound late on hits at 150 or 200 ms?), Game Mode, battery.
 
 **Volume:** recorded loudness at 100 / 40 / 0 = 4601 / 1844 / 0 (0.40 of full at 40). `volume = 40` in settings.txt gives the same (1845).
 

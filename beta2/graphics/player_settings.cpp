@@ -11,14 +11,13 @@ namespace player_settings
     const std::vector<Key> &keys()
     {
         // Beta 1 keys first, unchanged. Graphics names match PCSX2's Pcsx2Config::GSOptions at our pinned commit
-        // (d6579d87): FXAA, CASMode/CAS_Sharpness, MaxAnisotropy, ShadeBoost_* (u8, default 50 each). See gs_options.cpp.
+        // (d6579d87): FXAA, CASMode/CAS_Sharpness, ShadeBoost_* (u8, default 50 each). See gs_options.cpp.
         static const std::vector<Key> k = {
             {"widescreen", "PS2X_WIDESCREEN", "4:3", Kind::Choice, {"4:3", "16:10", "16:9", "auto"}},
             {"upscale", "PS2X_GS_UPSCALE", "1", Kind::Choice, {"1", "2", "3"}},
             {"fxaa", "PS2X_FXAA", "off", Kind::Choice, {"off", "on"}},
             {"sharpen", "PS2X_SHARPEN", "off", Kind::Choice, {"off", "on"}},
             {"sharpen_strength", "PS2X_SHARPEN_STRENGTH", "50", Kind::Range, {}, 0, 100},
-            {"anisotropic", "PS2X_ANISOTROPIC", "off", Kind::Choice, {"off", "2", "4", "8", "16"}},
             {"brightness", "PS2X_BRIGHTNESS", "50", Kind::Range, {}, 0, 100},
             {"contrast", "PS2X_CONTRAST", "50", Kind::Range, {}, 0, 100},
             {"saturation", "PS2X_SATURATION", "50", Kind::Range, {}, 0, 100},
