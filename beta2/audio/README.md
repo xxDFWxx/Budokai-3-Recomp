@@ -32,6 +32,28 @@ So a larger queue removes most gaps, but **not** the lower pitch, when the game 
 
 No sound was dropped in any fight run (by the old counter). Not done: listening (is the sound late on hits at 150 or 200 ms?), Game Mode, battery.
 
+**In real play (the maintainer, Game Mode, mains, 29 Dec; one session per mode, not the same fights):**
+
+| | classic | smooth150 | smooth200 |
+|---|---|---|---|
+| Opening: average / lowest 5 s | 59.83 / 59.2 | 59.90 / 59.3 | 59.98 / 59.8 |
+| Opening: lowest music speed | 0.960 | 0.961 | 0.998 |
+| After the opening: lowest 5 s | 58.0 | 57.4 | 58.4 |
+| After the opening: sound gaps | 5 | 1 | 0 |
+| After the opening: lowest music speed | 0.951 | 0.953 | 0.964 |
+
+By ear: 150 and 200 hard to tell apart, hits not noticeably late. Recommended default: smooth200 (not changed yet, the maintainer decides).
+
+**Opening movie, mains, battery and disc reads (29 Dec).** Desktop Mode, classic, game on the SD card, 95 s of movie per run:
+
+| | Runs | Average | Lowest 5 s | Gaps |
+|---|---|---|---|---|
+| Movie read from the card, mains | 3 | 59.44 / 59.63 / 59.64 | 58.4 / 58.6 / 59.0 | 2 / 0 / 0 |
+| Movie read from the card, battery | 3 | 59.56 / 59.54 / 59.57 | 59.0 / 58.6 / 58.8 | 0 / 0 / 0 |
+| Movie already in memory, battery | 2 | 59.95 / 59.91 | 59.4 / 59.0 | 0 / 0 |
+
+Battery makes no difference here. Reading the movie from the card costs most of the lost time, mostly in reads shorter than the 16.7 ms that `[disc] slow read` reports. The processor stayed at 2.4 GHz in all eight runs. Not tested: battery in Game Mode, and the fight dips with cold and warm files.
+
 **Volume:** recorded loudness at 100 / 40 / 0 = 4601 / 1844 / 0 (0.40 of full at 40). `volume = 40` in settings.txt gives the same (1845).
 
 ## What the tester hears (xxDFWxx)
