@@ -1,0 +1,517 @@
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 06d1dc1..af7d83f 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -392,6 +392,10 @@ public:
+ 
+     void requestStop();
+     bool isStopRequested() const;
++    // Beta 2 quick menu: pauses the game (EE, and with it the IOP and sound production), the sound output and the
++    // vibration, and gives the game no pad input until resumed. Any thread.
++    void setGamePaused(bool paused);
++    bool isGamePaused() const;
+ 
+     EeScheduler &eeScheduler();
+     const EeScheduler &eeScheduler() const;
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index cfacd16..c33e094 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -281,6 +281,11 @@ public:
+     void reset(uint8_t *rdram, const R5900Context &mainContext);
+     void run();
+     void requestStop();
++    // Beta 2 quick menu: hold the game at its next checkpoint (any thread). Timed events (vblanks, alarms) move by the
++    // time spent paused, so nothing fires in a burst on resume. isPaused() is true once the executor has stopped.
++    void requestPause(bool pause);
++    [[nodiscard]] bool isPaused() const noexcept { return m_paused.load(std::memory_order_acquire); }
++    [[nodiscard]] bool isPauseRequested() const noexcept { return m_pauseRequested.load(std::memory_order_acquire); }
+     void postEvent(EeEvent event);
+     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
+     // Advances EE time and runs the IOP up to it immediately.
+@@ -390,6 +395,7 @@ private:
+     void requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe);
+     void applyPendingPreemption();
+     void processPendingEvents();
++    void waitWhilePaused();
+     void processDueDeadlines();
+     void processEvent(const EeEvent &event);
+     void finishEventWaiters(EeEventFlag &flag, bool interruptSafe);
+@@ -440,6 +446,8 @@ private:
+     std::atomic<bool> m_guestExecuting{false};
+     std::atomic<bool> m_stopRequested{false};
+     std::atomic<bool> m_checkpointPending{false};
++    std::atomic<bool> m_pauseRequested{false};
++    std::atomic<bool> m_paused{false};
+     uint32_t m_debugPublishCountdown = 0u;
+ 
+     mutable std::mutex m_eventMutex;
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 8bec784..f82307e 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -423,6 +423,7 @@ void EeScheduler::run()
+     while (!m_stopRequested.load(std::memory_order_acquire))
+     {
+         processPendingEvents();
++        waitWhilePaused(); // Beta 2 quick menu
+         if (m_stopRequested.load(std::memory_order_acquire))
+         {
+             break;
+@@ -638,6 +639,44 @@ void EeScheduler::requestStop()
+     m_eventCv.notify_all();
+ }
+ 
++void EeScheduler::requestPause(bool pause)
++{
++    {
++        std::lock_guard lock(m_eventMutex);
++        m_pauseRequested.store(pause, std::memory_order_release);
++        m_checkpointPending.store(true, std::memory_order_release);
++    }
++    m_eventCv.notify_all();
++}
++
++// Executor only, at the top of run()'s loop: no guest code is mid-dispatch here, so holding is safe.
++void EeScheduler::waitWhilePaused()
++{
++    if (!m_pauseRequested.load(std::memory_order_acquire))
++        return;
++    assertExecutor();
++    static const bool s_log = std::getenv("PS2X_PAUSE_LOG") != nullptr;
++    const auto started = std::chrono::steady_clock::now();
++    m_paused.store(true, std::memory_order_release);
++    if (s_log)
++        std::cerr << "[pause] game paused at ee cycle " << m_eeCycle << std::endl;
++    std::unique_lock lock(m_eventMutex);
++    m_eventCv.wait(lock, [this]()
++                   { return !m_pauseRequested.load(std::memory_order_acquire) ||
++                            m_stopRequested.load(std::memory_order_acquire); });
++    // Keep timed events' spacing: alarms and the next vblank move by the time spent paused.
++    const auto shift = std::chrono::steady_clock::now() - started;
++    for (ScheduledEvent &item : m_deadlines)
++        item.hostDeadline += shift;
++    updateNextDeadline();
++    m_checkpointPending.store(true, std::memory_order_release); // re-evaluate everything once
++    lock.unlock();
++    m_paused.store(false, std::memory_order_release);
++    if (s_log)
++        std::cerr << "[pause] resumed after "
++                  << std::chrono::duration_cast<std::chrono::milliseconds>(shift).count() << " ms" << std::endl;
++}
++
+ void EeScheduler::postEvent(EeEvent event)
+ {
+     if (event.type == EeEventType::Stop)
+@@ -2309,7 +2348,8 @@ void EeScheduler::processPendingEvents()
+         {
+             const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+             m_checkpointPending.store((nextEventCycle != 0u && m_eeCycle >= nextEventCycle) ||
+-                                          m_stopRequested.load(std::memory_order_acquire),
++                                          m_stopRequested.load(std::memory_order_acquire) ||
++                                          m_pauseRequested.load(std::memory_order_acquire),
+                                       std::memory_order_release);
+         }
+     }
+@@ -2334,7 +2374,8 @@ void EeScheduler::processPendingEvents()
+         std::lock_guard lock(m_eventMutex);
+         const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+         const bool cycleEventDue = nextEventCycle != 0u && m_eeCycle >= nextEventCycle;
+-        const bool pendingWork = !m_events.empty() || cycleEventDue || m_stopRequested.load(std::memory_order_acquire);
++        const bool pendingWork = !m_events.empty() || cycleEventDue || m_stopRequested.load(std::memory_order_acquire) ||
++                                 m_pauseRequested.load(std::memory_order_acquire);
+         m_checkpointPending.store(pendingWork, std::memory_order_release);
+     }
+     applyPendingPreemption();
+@@ -2374,8 +2415,10 @@ void EeScheduler::processDueDeadlines()
+             {
+                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                                      { return !m_events.empty() ||
+-                                              m_stopRequested.load(std::memory_order_acquire); });
+-                if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
++                                              m_stopRequested.load(std::memory_order_acquire) ||
++                                              m_pauseRequested.load(std::memory_order_acquire); });
++                if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
++                    m_pauseRequested.load(std::memory_order_acquire))
+                 {
+                     updateNextDeadline();
+                     return;
+@@ -2665,7 +2708,8 @@ void EeScheduler::waitForEvent()
+     }
+ 
+     std::unique_lock lock(m_eventMutex);
+-    if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
++    if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
++        m_pauseRequested.load(std::memory_order_acquire))
+     {
+         return;
+     }
+@@ -2674,7 +2718,8 @@ void EeScheduler::waitForEvent()
+     if (m_deadlines.empty() && !hasTimerDeadline)
+     {
+         m_eventCv.wait(lock, [this]()
+-                       { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire); });
++                       { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
++                                m_pauseRequested.load(std::memory_order_acquire); });
+         return;
+     }
+ 
+@@ -2706,7 +2751,8 @@ void EeScheduler::waitForEvent()
+ 
+     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
+                                                { return !m_events.empty() ||
+-                                                        m_stopRequested.load(std::memory_order_acquire); });
++                                                        m_stopRequested.load(std::memory_order_acquire) ||
++                                                        m_pauseRequested.load(std::memory_order_acquire); });
+     if (!signaled)
+     {
+         const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+index 85f0124..7f06dd6 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -160,10 +160,12 @@ namespace
+     std::atomic<Spu2FrameRing *> g_activeRing{nullptr};
+ 
+ #if !defined(PLATFORM_VITA)
++    std::atomic<bool> g_audioPaused{false};
++
+     void fillHostAudio(void *buffer, unsigned int frames)
+     {
+         Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire);
+-        if (!ring)
++        if (!ring || g_audioPaused.load(std::memory_order_acquire))
+         {
+             std::memset(buffer, 0, static_cast<size_t>(frames) * 2u * sizeof(int16_t));
+             return;
+@@ -178,6 +180,15 @@ namespace
+     std::atomic<uint64_t> g_pushedFrames{0};
+ }
+ 
++void spu2AudioSetPaused(bool paused)
++{
++#if !defined(PLATFORM_VITA)
++    g_audioPaused.store(paused, std::memory_order_release);
++#else
++    (void)paused;
++#endif
++}
++
+ uint64_t spu2AudioPushedFrames()
+ {
+     return g_pushedFrames.load(std::memory_order_relaxed);
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
+index 5af1b52..426d853 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.h
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
+@@ -64,6 +64,10 @@ uint64_t spu2AudioLatencyDroppedFrames();
+ // pitch). For the perf log; resets on read. Both 1.0 when there is no ring.
+ void spu2AudioTakeRateExtremes(double *lowest, double *highest);
+ 
++// Beta 2 quick menu: while paused the device plays silence and the ring is left as it is, so sound carries on from the
++// same place on resume with no underrun and no refill wait. Any thread.
++void spu2AudioSetPaused(bool paused);
++
+ // Plays SPU2 output through the host audio device.
+ class Spu2AudioOutput
+ {
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index d3a9013..784d050 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -308,6 +308,8 @@ namespace deckpad
+ #endif
+ // -----------------------------------------------------------------------------------------------------------------
+ 
++bool ps2GameInputHeld(); // ps2_runtime.cpp (Beta 2 quick menu)
++
+ // Called on the render thread right after EndDrawing() (which polls window events).
+ void ps2PadLatchHostInput()
+ {
+@@ -351,6 +353,10 @@ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+     // pressing every button at the same moment).
+     if (port != 0)
+         return true;
++    // Beta 2 quick menu: the game gets no buttons while its menu is open (covers the moment between asking for the
++    // pause and the game reaching it).
++    if (ps2GameInputHeld())
++        return true;
+ 
+     uint16_t btns = 0xFFFFu;
+     constexpr int kGamepad = 0;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 20af7a5..dd7bd9b 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -2797,6 +2797,38 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+     drainCompletedDmacHandlers(rdram);
+ }
+ 
++namespace
++{
++    std::atomic<bool> g_gamePaused{false};
++}
++
++bool ps2GameInputHeld() { return g_gamePaused.load(std::memory_order_acquire); }
++
++// Beta 2 quick menu. Order on pause: no input, sound to silence, vibration off, then the EE holds at its next
++// checkpoint. On resume the reverse, so the game never runs with the sound still held.
++void PS2Runtime::setGamePaused(bool paused)
++{
++    if (g_gamePaused.exchange(paused, std::memory_order_acq_rel) == paused)
++        return;
++    std::fprintf(stderr, paused ? "[pause] game paused (quick menu)\n" : "[pause] game resumed\n");
++    if (paused)
++    {
++        spu2AudioSetPaused(true);
++        host_rumble::setPaused(true);
++        if (m_eeScheduler)
++            m_eeScheduler->requestPause(true);
++    }
++    else
++    {
++        if (m_eeScheduler)
++            m_eeScheduler->requestPause(false);
++        host_rumble::setPaused(false);
++        spu2AudioSetPaused(false);
++    }
++}
++
++bool PS2Runtime::isGamePaused() const { return g_gamePaused.load(std::memory_order_acquire); }
++
+ void PS2Runtime::requestStop()
+ {
+     m_stopRequested.store(true, std::memory_order_relaxed);
+@@ -2999,6 +3031,59 @@ namespace
+     }
+ }
+ 
++namespace
++{
++    // Testing only: PS2X_PAUSE_TEST=<pause ms>,<every ms> pauses the game for <pause ms> every <every ms>, as the quick
++    // menu will, and logs how long the game took to reach the pause. For the overnight pause soak.
++    void pauseSelfTest(PS2Runtime &rt)
++    {
++        static const std::pair<int, int> cfg = []
++        {
++            const char *v = std::getenv("PS2X_PAUSE_TEST");
++            int on = 0, every = 0;
++            if (v && std::sscanf(v, "%d,%d", &on, &every) == 2 && on > 0 && every > on)
++            {
++                std::fprintf(stderr, "[pause-test] pausing %d ms every %d ms\n", on, every);
++                return std::make_pair(on, every);
++            }
++            return std::make_pair(0, 0);
++        }();
++        if (cfg.first == 0)
++            return;
++        using Clock = std::chrono::steady_clock;
++        static const Clock::time_point s_start = Clock::now();
++        static Clock::time_point s_requested{};
++        static bool s_reported = false;
++        static uint64_t s_count = 0, s_worstMs = 0;
++        const auto now = Clock::now();
++        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - s_start).count();
++        const bool want = ms > cfg.second && (ms % cfg.second) < cfg.first; // first pause after one period
++        if (want && !rt.isGamePaused())
++        {
++            rt.setGamePaused(true);
++            s_requested = now;
++            s_reported = false;
++        }
++        else if (!want && rt.isGamePaused())
++        {
++            if (!s_reported)
++                std::fprintf(stderr, "[pause-test] WARNING: the game never reached the pause in %d ms\n", cfg.first);
++            rt.setGamePaused(false);
++        }
++        if (rt.isGamePaused() && !s_reported && rt.eeScheduler().isPaused())
++        {
++            const auto took = static_cast<uint64_t>(
++                std::chrono::duration_cast<std::chrono::milliseconds>(now - s_requested).count());
++            s_worstMs = std::max(s_worstMs, took);
++            ++s_count;
++            std::fprintf(stderr, "[pause-test] #%llu reached the pause in %llu ms (worst %llu ms)\n",
++                         static_cast<unsigned long long>(s_count), static_cast<unsigned long long>(took),
++                         static_cast<unsigned long long>(s_worstMs));
++            s_reported = true;
++        }
++    }
++}
++
+ void PS2Runtime::run()
+ {
+     applyTablePreferences(*this);
+@@ -3253,6 +3338,7 @@ void PS2Runtime::run()
+         EndDrawing();
+         ps2PadLatchHostInput();
+         host_rumble::pump(); // Beta 2: vibration
++        pauseSelfTest(*this); // Beta 2: PS2X_PAUSE_TEST (testing only)
+ 
+         if (ps2WarmupSeconds() > 0.0 && GetTime() >= ps2WarmupSeconds())
+         {
+diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
+index d632faa..bd00e67 100644
+--- a/ps2xTest/CMakeLists.txt
++++ b/ps2xTest/CMakeLists.txt
+@@ -27,6 +27,7 @@ add_library(ps2_test_lib STATIC
+     src/pad_input_tests.cpp
+     src/ps2_runtime_io_tests.cpp
+     src/ps2_runtime_kernel_tests.cpp
++    src/ps2_pause_tests.cpp
+     src/ps2_runtime_interrupt_tests.cpp
+     src/ps2_memory_tests.cpp
+     src/ps2_vu1_tests.cpp
+diff --git a/ps2xTest/src/main.cpp b/ps2xTest/src/main.cpp
+index 5274e0c..8290e32 100644
+--- a/ps2xTest/src/main.cpp
++++ b/ps2xTest/src/main.cpp
+@@ -8,6 +8,7 @@ void register_elf_analyzer_tests();
+ void register_pad_input_tests();
+ void register_ps2_runtime_io_tests();
+ void register_ps2_runtime_kernel_tests();
++void register_ps2_pause_tests();
+ void register_ps2_runtime_interrupt_tests();
+ void register_ps2_memory_tests();
+ void register_ps2_vu1_tests();
+@@ -32,6 +33,7 @@ int main()
+     register_pad_input_tests();
+     register_ps2_runtime_io_tests();
+     register_ps2_runtime_kernel_tests();
++    register_ps2_pause_tests();
+     register_ps2_runtime_interrupt_tests();
+     register_ps2_memory_tests();
+     register_ps2_vu1_tests();
+diff --git a/ps2xTest/src/ps2_pause_tests.cpp b/ps2xTest/src/ps2_pause_tests.cpp
+new file mode 100644
+index 0000000..90d0d15
+--- /dev/null
++++ b/ps2xTest/src/ps2_pause_tests.cpp
+@@ -0,0 +1,127 @@
++// Beta 2 quick menu: the game pauses at a checkpoint and resumes where it was.
++#include "MiniTest.h"
++#include "ps2_runtime.h"
++#include "ps2_runtime_macros.h"
++#include "ps2_syscalls.h"
++#include "runtime/ee_scheduler.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstring>
++#include <thread>
++#include <vector>
++
++using namespace ps2_syscalls;
++
++namespace
++{
++    constexpr uint32_t K_SPIN = 0x00300000u;
++    constexpr uint32_t K_SLEEPER = 0x00300100u;
++    std::atomic<uint64_t> gSpinCount{0};
++
++    // Busy guest code: one step per dispatch, then back to the scheduler at the same pc (as generated code does when
++    // a checkpoint is due).
++    void pauseSpin(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        gSpinCount.fetch_add(1, std::memory_order_relaxed);
++        ctx->pc = K_SPIN;
++    }
++
++    // Idle guest: sleeps forever, so the scheduler waits in waitForEvent().
++    void pauseSleeper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        SleepThread(rdram, ctx, runtime);
++    }
++
++    template <typename Pred>
++    bool waitFor(Pred pred, int ms)
++    {
++        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
++        while (!pred())
++        {
++            if (std::chrono::steady_clock::now() > until)
++                return false;
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        }
++        return true;
++    }
++
++    struct Env
++    {
++        std::vector<uint8_t> rdram;
++        R5900Context ctx{};
++        PS2Runtime runtime;
++        Env() : rdram(PS2_RAM_SIZE, 0) { std::memset(&ctx, 0, sizeof(ctx)); }
++    };
++}
++
++void register_ps2_pause_tests()
++{
++    MiniTest::Case("Beta2Pause", [](TestCase &tc)
++    {
++        tc.Run("busy guest code stops at a checkpoint and resumes", [](TestCase &t)
++        {
++            Env env;
++            env.runtime.registerFunction(K_SPIN, pauseSpin);
++            env.ctx.pc = K_SPIN;
++            gSpinCount = 0;
++            EeScheduler &s = env.runtime.eeScheduler();
++            std::thread exec([&] { s.reset(env.rdram.data(), env.ctx); s.run(); });
++
++            t.IsTrue(waitFor([] { return gSpinCount.load() > 1000; }, 5000), "guest code should run");
++            const auto asked = std::chrono::steady_clock::now();
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 1000), "the executor should reach the pause");
++            const auto tookMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked).count();
++            t.IsTrue(tookMs < 100, "the pause should apply within 100 ms");
++            const uint64_t atPause = gSpinCount.load();
++            std::this_thread::sleep_for(std::chrono::milliseconds(100));
++            t.Equals(gSpinCount.load(), atPause, "no guest code may run while paused");
++
++            s.requestPause(false);
++            t.IsTrue(waitFor([&] { return gSpinCount.load() > atPause + 1000; }, 5000), "guest code should resume");
++            t.IsTrue(!s.isPaused(), "isPaused() should clear on resume");
++
++            // Pause again, then quit while paused: the pause wait must wake on stop.
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 1000), "second pause");
++            env.runtime.requestStop();
++            exec.join();
++            t.IsTrue(true, "stop while paused should end run()");
++        });
++
++        tc.Run("an idle game (waiting for an event) pauses at once", [](TestCase &t)
++        {
++            Env env;
++            env.runtime.registerFunction(K_SLEEPER, pauseSleeper);
++            env.ctx.pc = K_SLEEPER;
++            EeScheduler &s = env.runtime.eeScheduler();
++            std::thread exec([&] { s.reset(env.rdram.data(), env.ctx); s.run(); });
++            std::this_thread::sleep_for(std::chrono::milliseconds(50)); // let it go idle
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 500), "the idle executor should wake and pause");
++            s.requestPause(false);
++            t.IsTrue(waitFor([&] { return !s.isPaused(); }, 500), "and resume");
++            env.runtime.requestStop();
++            exec.join();
++        });
++
++        tc.Run("pausing twice or resuming when not paused is harmless", [](TestCase &t)
++        {
++            Env env;
++            env.runtime.registerFunction(K_SPIN, pauseSpin);
++            env.ctx.pc = K_SPIN;
++            EeScheduler &s = env.runtime.eeScheduler();
++            s.requestPause(false); // before run(): nothing happens
++            std::thread exec([&] { s.reset(env.rdram.data(), env.ctx); s.run(); });
++            s.requestPause(true);
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 1000), "paused");
++            s.requestPause(false);
++            s.requestPause(false);
++            t.IsTrue(waitFor([&] { return !s.isPaused(); }, 1000), "resumed");
++            env.runtime.requestStop();
++            exec.join();
++        });
++    });
++}
