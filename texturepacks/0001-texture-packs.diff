@@ -1,0 +1,319 @@
+diff --git a/gs_pcsx2/CMakeLists.txt b/gs_pcsx2/CMakeLists.txt
+index 0a4fee2..fe31969 100644
+--- a/gs_pcsx2/CMakeLists.txt
++++ b/gs_pcsx2/CMakeLists.txt
+@@ -51,6 +51,7 @@ set(GS_SRC
+   Renderers/Null/GSRendererNull.cpp
+   Renderers/HW/GSHwHack.cpp Renderers/HW/GSRendererHW.cpp Renderers/HW/GSTextureCache.cpp
+   Renderers/HW/GSRendererHWMultiISA.cpp
++  Renderers/HW/GSTextureReplacements.cpp Renderers/HW/GSTextureReplacementLoaders.cpp
+   Renderers/SW/GSDrawScanline.cpp Renderers/SW/GSRasterizer.cpp Renderers/SW/GSRendererSW.cpp Renderers/SW/GSTextureCacheSW.cpp
+   Renderers/SW/GSDrawScanlineCodeGenerator.all.cpp Renderers/SW/GSSetupPrimCodeGenerator.all.cpp
+   Renderers/OpenGL/GLContextEGL.cpp Renderers/OpenGL/GLProgram.cpp
+@@ -80,3 +81,5 @@ add_executable(gs_selftest EXCLUDE_FROM_ALL test/gs_selftest.cpp)
+ target_link_libraries(gs_selftest PRIVATE pcsx2gs)
+ add_executable(gs_splittest EXCLUDE_FROM_ALL test/gs_splittest.cpp)
+ target_link_libraries(gs_splittest PRIVATE pcsx2gs)
++add_executable(gs_texpacktest EXCLUDE_FROM_ALL test/gs_texpacktest.cpp)
++target_link_libraries(gs_texpacktest PRIVATE pcsx2gs)
+diff --git a/gs_pcsx2/bridge/gs_options_pcsx2.cpp b/gs_pcsx2/bridge/gs_options_pcsx2.cpp
+index 2571f73..86b8628 100644
+--- a/gs_pcsx2/bridge/gs_options_pcsx2.cpp
++++ b/gs_pcsx2/bridge/gs_options_pcsx2.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <cstdio>
+ #include <cstdlib>
++#include <string>
++#include <filesystem>
+ #include <cstring>
+ #include <mutex>
+ 
+@@ -19,6 +21,47 @@ namespace gs_options
+         bool g_livePending = false;
+     }
+ 
++    // Beta 3 prep: texture packs (PCSX2's texture replacement). A pack is a folder of PNG/DDS files named by texture
++    // hash, as PCSX2 makes them: <textures>/SLUS-20998/replacements/... (PCSX2's layout). Zip packs aren't supported in
++    // this build (no libzip; see shim/include/zip.h).
++    //   PS2X_TEXTURE_PACKS = on (default) | off      load packs if the folder has any
++    //   PS2X_TEXTURE_DUMP  = off (default) | on      save the game's textures for pack makers (slow, lots of files)
++    //   PS2X_TEXTURES_DIR  = folder                   default ~/.local/share/budokai3-recomp/textures
++    static void applyTexturePacks(Pcsx2Config::GSOptions &config)
++    {
++        auto isOn = [](const char *name, bool def) {
++            const char *v = std::getenv(name);
++            if (!v || !*v)
++                return def;
++            return std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0;
++        };
++        std::string dir;
++        if (const char *d = std::getenv("PS2X_TEXTURES_DIR"); d && *d)
++            dir = d;
++        else if (const char *x = std::getenv("XDG_DATA_HOME"); x && *x)
++            dir = std::string(x) + "/budokai3-recomp/textures";
++        else if (const char *h = std::getenv("HOME"); h && *h)
++            dir = std::string(h) + "/.local/share/budokai3-recomp/textures";
++        EmuFolders::Textures = dir;
++        config.LoadTextureReplacements = isOn("PS2X_TEXTURE_PACKS", true) && !dir.empty();
++        config.LoadTextureReplacementsAsync = true;  // load in the background: no stutter, a texture may pop in late
++        config.PrecacheTextureReplacements = false;  // don't load a whole pack into memory up front (the Deck has 16 GB shared)
++        config.DumpReplaceableTextures = isOn("PS2X_TEXTURE_DUMP", false) && !dir.empty();
++        config.DumpReplaceableMipmaps = false;
++        config.DumpTexturesWithFMVActive = false;
++        if (config.LoadTextureReplacements)
++        {
++            std::error_code ec;
++            if (std::filesystem::exists(dir + "/SLUS-20998.zip", ec) && !std::filesystem::is_directory(dir + "/SLUS-20998", ec))
++                std::fprintf(stderr, "[pcsx2gs] texture packs: found SLUS-20998.zip, but zip packs aren't supported in this "
++                                     "build. Unzip it so the files are in %s/SLUS-20998/replacements/\n", dir.c_str());
++        }
++        std::fprintf(stderr, "[pcsx2gs] texture packs: %s, dumping: %s, folder %s\n",
++                     config.LoadTextureReplacements ? "on" : "off", config.DumpReplaceableTextures ? "on" : "off",
++                     dir.empty() ? "(none: no HOME)" : (dir + "/SLUS-20998").c_str());
++    }
++
++
+     // Call in open(), after the upscale block and before EmuConfig.GS = config / GSopen().
+     void applyFromEnv(Pcsx2Config::GSOptions &config)
+     {
+@@ -36,6 +79,7 @@ namespace gs_options
+         config.ShadeBoost_Saturation = static_cast<u8>(v.saturation);
+         config.ShadeBoost_Gamma = static_cast<u8>(v.gamma);
+         std::fprintf(stderr, "[pcsx2gs] player graphics: %s\n", describe(v).c_str());
++        applyTexturePacks(config);
+     }
+ 
+     // Call in readFrameAsync() on the texture about to be downloaded, i.e. replace
+diff --git a/gs_pcsx2/shim/include/zip.h b/gs_pcsx2/shim/include/zip.h
+new file mode 100644
+index 0000000..494eda2
+--- /dev/null
++++ b/gs_pcsx2/shim/include/zip.h
+@@ -0,0 +1,56 @@
++// Budokai 3 recomp: a stand-in for libzip's zip.h, so PCSX2's texture replacement code builds without libzip.
++// Every open fails ("zip packs not supported in this build"), so texture packs must be folders, not .zip files.
++// Only the parts of the libzip API that common/ZipHelpers.h and GS/Renderers/HW/GSTextureReplacements.cpp use.
++// Replace with the real libzip if zip packs are wanted (needs libzip on the player's system).
++#pragma once
++#include <cstddef>
++#include <cstdint>
++
++typedef int64_t zip_int64_t;
++typedef uint64_t zip_uint64_t;
++typedef uint32_t zip_flags_t;
++struct zip;
++struct zip_file;
++struct zip_source;
++typedef struct zip zip_t;
++typedef struct zip_file zip_file_t;
++typedef struct zip_source zip_source_t;
++struct zip_error
++{
++    int zip_err;
++    int sys_err;
++    char *str;
++};
++typedef struct zip_error zip_error_t;
++struct zip_stat
++{
++    zip_uint64_t valid;
++    const char *name;
++    zip_uint64_t index;
++    zip_uint64_t size;
++    zip_uint64_t comp_size;
++};
++typedef struct zip_stat zip_stat_t;
++
++#define ZIP_RDONLY 16
++#define ZIP_FL_NOCASE 1u
++#define ZIP_ER_COMPNOTSUPP 16
++#define ZIP_ER_OPNOTSUPP 28
++
++zip_source_t *zip_source_file_create(const char *fname, zip_uint64_t start, zip_int64_t len, zip_error_t *error);
++zip_source_t *zip_source_buffer_create(const void *data, zip_uint64_t len, int freep, zip_error_t *error);
++void zip_source_free(zip_source_t *source);
++zip_t *zip_open_from_source(zip_source_t *source, int flags, zip_error_t *error);
++int zip_close(zip_t *archive);
++void zip_discard(zip_t *archive);
++zip_file_t *zip_fopen(zip_t *archive, const char *fname, zip_flags_t flags);
++zip_file_t *zip_fopen_index(zip_t *archive, zip_uint64_t index, zip_flags_t flags);
++int zip_fclose(zip_file_t *file);
++zip_int64_t zip_fread(zip_file_t *file, void *buf, zip_uint64_t nbytes);
++zip_int64_t zip_name_locate(zip_t *archive, const char *fname, zip_flags_t flags);
++int zip_stat_index(zip_t *archive, zip_uint64_t index, zip_flags_t flags, zip_stat_t *sb);
++zip_int64_t zip_get_num_entries(zip_t *archive, zip_flags_t flags);
++const char *zip_get_name(zip_t *archive, zip_uint64_t index, zip_flags_t flags);
++zip_error_t *zip_get_error(zip_t *archive);
++const char *zip_error_strerror(zip_error_t *error);
++const char *zip_strerror(zip_t *archive);
+diff --git a/gs_pcsx2/shim/stubs.cpp b/gs_pcsx2/shim/stubs.cpp
+index d219fe3..c18ded8 100644
+--- a/gs_pcsx2/shim/stubs.cpp
++++ b/gs_pcsx2/shim/stubs.cpp
+@@ -207,21 +207,7 @@ void GSDumpBase::ReadFIFO(u32) {}
+ void GSDumpBase::Transfer(int, const u8*, size_t) {}
+ bool GSDumpBase::VSync(int, bool, const GSPrivRegSet*) { return false; }
+ 
+-void GSTextureReplacements::Initialize() {}
+-void GSTextureReplacements::GameChanged() {}
+-void GSTextureReplacements::ReloadReplacementMap() {}
+-void GSTextureReplacements::UpdateConfig(Pcsx2Config::GSOptions&) {}
+-void GSTextureReplacements::Shutdown() {}
+-bool GSTextureReplacements::HasAnyReplacementTextures() { return false; }
+-bool GSTextureReplacements::HasReplacementTextureWithOtherPalette(const GSTextureCache::HashCacheKey&) { return false; }
+-GSTexture* GSTextureReplacements::LookupReplacementTexture(const GSTextureCache::HashCacheKey&, bool, bool* pending, std::pair<u8, u8>*)
+-{
+-	if (pending)
+-		*pending = false;
+-	return nullptr;
+-}
+-void GSTextureReplacements::ProcessAsyncLoadedTextures() {}
+-void GSTextureReplacements::DumpTexture(const GSTextureCache::HashCacheKey&, const GIFRegTEX0&, const GIFRegTEXA&, GSTextureCache::SourceRegion, GSLocalMemory&, u32) {}
++// GSTextureReplacements: the real PCSX2 code is built since Beta 3 (texture packs); zip packs aren't (shim/include/zip.h).
+ 
+ // ---- settings of other PCSX2 parts that Pcsx2Config.cpp loads/saves ----
+ const char* AudioStream::GetBackendName(AudioBackend) { return "Null"; }
+diff --git a/gs_pcsx2/shim/zip_unavailable.cpp b/gs_pcsx2/shim/zip_unavailable.cpp
+new file mode 100644
+index 0000000..017f370
+--- /dev/null
++++ b/gs_pcsx2/shim/zip_unavailable.cpp
+@@ -0,0 +1,35 @@
++// Budokai 3 recomp: libzip stand-in (see shim/include/zip.h). Nothing can be opened, so no zip archive object ever
++// exists; the per-archive functions are never reached with a real archive and just fail safely.
++#include "zip.h"
++
++namespace
++{
++    const char kMessage[] = "zip texture packs are not supported in this build; unzip the pack into a folder";
++    zip_error_t g_error{ZIP_ER_OPNOTSUPP, 0, nullptr};
++    void setError(zip_error_t *e)
++    {
++        if (e)
++        {
++            e->zip_err = ZIP_ER_OPNOTSUPP;
++            e->sys_err = 0;
++        }
++    }
++}
++
++zip_source_t *zip_source_file_create(const char *, zip_uint64_t, zip_int64_t, zip_error_t *error) { setError(error); return nullptr; }
++zip_source_t *zip_source_buffer_create(const void *, zip_uint64_t, int, zip_error_t *error) { setError(error); return nullptr; }
++void zip_source_free(zip_source_t *) {}
++zip_t *zip_open_from_source(zip_source_t *, int, zip_error_t *error) { setError(error); return nullptr; }
++int zip_close(zip_t *) { return 0; }
++void zip_discard(zip_t *) {}
++zip_file_t *zip_fopen(zip_t *, const char *, zip_flags_t) { return nullptr; }
++zip_file_t *zip_fopen_index(zip_t *, zip_uint64_t, zip_flags_t) { return nullptr; }
++int zip_fclose(zip_file_t *) { return 0; }
++zip_int64_t zip_fread(zip_file_t *, void *, zip_uint64_t) { return -1; }
++zip_int64_t zip_name_locate(zip_t *, const char *, zip_flags_t) { return -1; }
++int zip_stat_index(zip_t *, zip_uint64_t, zip_flags_t, zip_stat_t *) { return -1; }
++zip_int64_t zip_get_num_entries(zip_t *, zip_flags_t) { return 0; }
++const char *zip_get_name(zip_t *, zip_uint64_t, zip_flags_t) { return nullptr; }
++zip_error_t *zip_get_error(zip_t *) { return &g_error; }
++const char *zip_error_strerror(zip_error_t *) { return kMessage; }
++const char *zip_strerror(zip_t *) { return kMessage; }
+diff --git a/gs_pcsx2/test/gs_texpacktest.cpp b/gs_pcsx2/test/gs_texpacktest.cpp
+new file mode 100644
+index 0000000..8ff1f02
+--- /dev/null
++++ b/gs_pcsx2/test/gs_texpacktest.cpp
+@@ -0,0 +1,96 @@
++// Budokai 3 recomp: end-to-end test of texture packs (PCSX2's texture replacement through our bridge), with no game
++// data: uploads a made-up 32x32 texture, draws it on a sprite every frame, and reads the picture back.
++//   gs_texpacktest RESOURCES_DIR dump      PS2X_TEXTURE_DUMP=on: the texture should be saved under dumps/
++//   gs_texpacktest RESOURCES_DIR replace   a pack replaces it: the sprite should turn the pack's colour
++// Use PS2X_TEXTURES_DIR to point both runs at the same scratch folder.
++#include "pcsx2gs_bridge.h"
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include <vector>
++
++static void ad(std::vector<uint64_t> &q, uint64_t reg, uint64_t value) { q.push_back(value); q.push_back(reg); }
++
++static void send(std::vector<uint64_t> &q)
++{
++    std::vector<uint64_t> pkt{(q.size() / 2) | (1ull << 15) | (1ull << 60), 0xE};
++    pkt.insert(pkt.end(), q.begin(), q.end());
++    pcsx2gs::transfer(3, pkt.data(), static_cast<uint32_t>(pkt.size() / 2));
++    q.clear();
++}
++
++int main(int argc, char **argv)
++{
++    if (argc < 3) { std::fprintf(stderr, "usage: %s RESOURCES_DIR dump|replace\n", argv[0]); return 2; }
++    const std::string mode = argv[2];
++    pcsx2gs::Options opt;
++    opt.resourcesDir = argv[1];
++    if (!pcsx2gs::open(opt)) { std::puts("FAIL open"); return 1; }
++    uint8_t *r = pcsx2gs::privRegs();
++    auto w64 = [&](uint32_t off, uint64_t v) { std::memcpy(r + off, &v, 8); };
++    w64(0x0000, 0x1u | (1u << 2) | (1u << 5) | (0xFFu << 8));
++    w64(0x0020, 1);
++    w64(0x0070, 10u << 9);
++    w64(0x0080, 0x27cull | (0x32ull << 12) | (3ull << 23) | (0x9ffull << 32) | (0x1bfull << 44));
++
++    // A 32x32 texture at block 0x2000: a checker of two greens, so its hash isn't that of a blank texture.
++    constexpr uint64_t kTbp = 0x2000;
++    std::vector<uint64_t> q;
++    ad(q, 0x50, (kTbp << 32) | (1ull << 48) | (0ull << 56)); // BITBLTBUF DBP, DBW 1 (64 px), CT32
++    ad(q, 0x51, 0);                                          // TRXPOS
++    ad(q, 0x52, 32ull | (32ull << 32));                      // TRXREG 32x32
++    ad(q, 0x53, 0);                                          // TRXDIR host -> local
++    send(q);
++    std::vector<uint32_t> tex(32 * 32);
++    for (int y = 0; y < 32; ++y)
++        for (int x = 0; x < 32; ++x)
++            tex[y * 32 + x] = (((x / 4) + (y / 4)) & 1) ? 0x8000C000u : 0x80008000u; // A B G R
++    std::vector<uint64_t> img{(tex.size() / 4) | (1ull << 15) | (2ull << 58), 0};   // IMAGE, NLOOP = qwords
++    img.resize(2 + tex.size() / 2);
++    std::memcpy(img.data() + 2, tex.data(), tex.size() * 4);
++    pcsx2gs::transfer(3, img.data(), static_cast<uint32_t>(img.size() / 2));
++
++    uint32_t lastPx = 0;
++    bool seen = false;
++    for (int frame = 0; frame < 120 && !seen; ++frame)
++    {
++        ad(q, 0x4C, 10ull << 16);                       // FRAME_1
++        ad(q, 0x40, (639ull << 16) | (447ull << 48));   // SCISSOR_1
++        ad(q, 0x18, 0);                                 // XYOFFSET_1
++        ad(q, 0x47, (1ull << 16) | (1ull << 17));       // TEST_1
++        ad(q, 0x4E, (0x8Cull) | (1ull << 32));          // ZBUF_1
++        ad(q, 0x1A, 1);                                 // PRMODECONT
++        ad(q, 0x00, 6);                                 // PRIM sprite
++        ad(q, 0x01, 0x80000000u);                       // black background
++        ad(q, 0x05, 0);
++        ad(q, 0x05, (640ull << 4) | (448ull << 20));
++        ad(q, 0x06, kTbp | (1ull << 14) | (0ull << 20) | (5ull << 26) | (5ull << 30) | (1ull << 34) | (1ull << 35));
++        ad(q, 0x00, 6 | (1 << 4) | (1 << 8));           // PRIM sprite, TME, FST (UV)
++        ad(q, 0x01, 0x80808080u);
++        ad(q, 0x03, 0);                                 // UV 0,0
++        ad(q, 0x05, (100ull << 4) | (100ull << 20));
++        ad(q, 0x03, (32ull << 4) | (32ull << 20));      // UV 32,32
++        ad(q, 0x05, (300ull << 4) | (200ull << 20));
++        send(q);
++        pcsx2gs::vsync(frame & 1, true);
++        uint32_t w = 0, h = 0;
++        std::vector<uint32_t> px;
++        if (!pcsx2gs::readFrame(w, h, px) || w == 0) { std::puts("FAIL readFrame"); return 1; }
++        lastPx = px[static_cast<size_t>(h * 150 / 448) * w + (w * 150 / 640)];
++        const uint32_t red = lastPx & 0xFF, green = (lastPx >> 8) & 0xFF, blue = (lastPx >> 16) & 0xFF;
++        if (mode == "replace" && red > 0xC0 && green < 0x40 && blue > 0xC0)
++            seen = true; // the pack is magenta
++        if (mode == "dump" && frame >= 10)
++            break;
++    }
++    std::printf("pixel in the sprite after the last frame: %08x\n", lastPx);
++    pcsx2gs::close();
++    if (mode == "replace")
++    {
++        std::puts(seen ? "PASS replaced" : "FAIL not replaced");
++        return seen ? 0 : 1;
++    }
++    std::puts("dump run done (check the dumps folder)");
++    return 0;
++}

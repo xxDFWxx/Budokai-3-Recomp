@@ -91,8 +91,11 @@ this repo's `gs_pcsx2/bridge` and needs `0002` in the runtime: without it the ga
 - PS2Recomp's test program with all four patches: 547 of 549, the same 2 MPEG failures as without them; the pad input
   tests pass after the pad-reading refactor.
 - The panel drawn in the harness (screenshots).
-- **Not checked:** `0003` isn't compiled (no PCSX2 tree here), whether PCSX2 picks up FXAA, CAS and shade boost
-  changes to `GSConfig` mid-game, the menu in the real game, the Deck's own controller path (hidraw), and the phantom
+- **Update (29 Dec, later):** `0003` now compiles against PCSX2 at d6579d87 (clang, as setup.sh builds it), and the
+  renderer's self-test passes with it. The hook is declared weak, so the renderer's own test programs link without the
+  runtime. From PCSX2's code: FXAA and shade boost are read from `GSConfig` every frame and their shaders are made when
+  the renderer starts, so switching them on mid-game should work; CAS is also read every frame.
+- **Not checked:** whether those changes actually show mid-game (needs the real game), the menu in the real game, the Deck's own controller path (hidraw), and the phantom
   Start question from the button test.
 
 ### For the Deck
