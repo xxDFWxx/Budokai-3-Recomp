@@ -20,7 +20,9 @@ No clear cost: runs with everything off vary just as much (Archipelago averages 
 - Everything off: an Archipelago picture identical to Beta 1's, every pixel.
 - FXAA, sharpening and colour visibly change the picture. Anisotropic 16x showed no clear benefit, so the maintainer dropped it (29 Dec): it is out of the settings, the launcher and the renderer glue. An old `anisotropic` line in settings.txt is ignored.
 - settings.txt: widescreen, upscale, volume, fxaa, sharpen, sharpen_strength and saturation were read and used.
-- Not done: Dragon Universe overworld, Game Mode, battery, the maintainer's eyes.
+- Dragon Universe overworld (one run each, average from 130 s in): Beta 2 59.87, Beta 1 59.85, Beta 2 with FXAA, sharpening and saturation 60 59.89. All three dip only on entering (54.8 / 54.8 / 55.2).
+- Beta 2 test build: VU1 suite as Beta 1 (0 mismatches in the game and recorded data; the same 10 known differences in 460,000 random native runs; the deliberate error is caught). Unit tests 544 of 546 (the same 2 movie-decoder failures as Beta 1).
+- Not done: Game Mode, battery, the maintainer's eyes, a full player install built from this source.
 
 ## What's here
 
