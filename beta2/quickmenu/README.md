@@ -56,3 +56,51 @@ Not in this patch: the panel itself, and wiring `QuickMenuCombo` into the pad pa
    time-to-pause, any audio underruns just after a resume, and the frame rate in the second after each resume.
 2. Overnight: the same setting in the usual drive.py soak (about 3,000 pauses in 8 hours). No crash, no freeze, VU1
    checks clean.
+
+## The panel (chat, 29 Dec): `0002-quickmenu-panel.diff` and `0003-gs-bridge-live-graphics.diff`
+
+Apply order on a clean PS2Recomp a25c97a: `patches/all-runtime-changes.diff`, `beta2/rumble/0001-rumble-wiring.diff`,
+`0001-quickmenu-pause.diff`, `0002-quickmenu-panel.diff` (checked: all four apply and match what was tested). `0003` is for
+this repo's `gs_pcsx2/bridge` and needs `0002` in the runtime: without it the game won't link, so the two go in together.
+
+- **Opening:** hold Select for half a second, or press Select+Start. A quick tap of Select still reaches the game
+  (its Help). Player 1's buttons go through `QuickMenuCombo` at the end of `PSPadBackend::readState`. `PS2X_QUICKMENU=off`
+  turns the menu off (Select goes straight to the game).
+- **While open:** the game is paused (`setGamePaused`). The panel reads the pad itself on the render thread
+  (`ps2HostButtonsDown()`, the same Deck controller / gamepad / keyboard reading as the game's, moved into one
+  function, without touching the game's latched presses). Up/Down move, Left/Right change (held = repeat), A selects,
+  B / Start / Select close. The button that opened the menu does nothing until it's let go. Closing: the game sees no
+  buttons until every button is let go.
+- **Rows:** Back to the game; Volume, Vibration, Vibration strength (change at once); Sharpening, its strength, FXAA,
+  Brightness, Contrast, Colour strength, Gamma (applied at once, but the paused picture is the last frame drawn, so they
+  show when you go back to the game); Sound timing, Picture shape, Resolution ("next start"); Quit the game (press A
+  twice). Same keys, words and defaults as settings.txt and the launcher.
+- **Saving:** only the settings the player changed, written into settings.txt on close (its other lines and comments
+  stay as they were; written to a new file and renamed over, so a crash can't leave half a file). A launch option for an
+  untouched setting stays a launch option.
+- **Graphics live:** `0003` adds `gs_options::liveSet` (the hook) and `applyPendingLive()`, run at the top of
+  `readFrameAsync` on the GS worker thread, which is also the thread that draws, so `GSConfig` is only changed there.
+  If the hook isn't registered, those rows say "(next start)" instead.
+- **Look:** drawn with raylib over the game picture in the launcher's colours, scaled to the window. Font: `B3_FONT`, then
+  the usual Noto/DejaVu/Liberation paths, then raylib's built-in font. Screenshots: `screenshot-*.png` (from
+  `harness/`, a stand-in picture, not the game).
+
+### Checked in chat
+- Panel model tests (`test_panel.cpp`): 34 of 34 under ASan/UBSan (open-button ignored until released, moving and
+  wrapping, held repeat, choices, quit twice, close buttons, settings.txt writing with comments, duplicates, unknown keys).
+- PS2Recomp's test program with all four patches: 547 of 549, the same 2 MPEG failures as without them; the pad input
+  tests pass after the pad-reading refactor.
+- The panel drawn in the harness (screenshots).
+- **Not checked:** `0003` isn't compiled (no PCSX2 tree here), whether PCSX2 picks up FXAA, CAS and shade boost
+  changes to `GSConfig` mid-game, the menu in the real game, the Deck's own controller path (hidraw), and the phantom
+  Start question from the button test.
+
+### For the Deck
+1. Apply the four runtime patches and `0003`, build, and start the game with the menu screenshot aid:
+   `PS2X_QUICKMENU_SHOT=/tmp/qm.png PS2X_QUICKMENU_SHOT_AT=40` (opens the menu once at 40 s, saves a screenshot,
+   closes it). Check the log for `[quickmenu] open` / `closed` and `[pause]` lines.
+2. In a fight: hold Select. The fight freezes, the menu shows. Change Volume (should change at once once you go back),
+   Vibration off, Sharpening on and Brightness 60, go back: check each took effect and the log shows
+   `[pcsx2gs] player graphics (quick menu)`. Restart the game: the values should still be set (settings.txt).
+3. Tap Select in a fight: the game's Help should open as before, with no menu.
+4. Then the player's checkpoint (beta2-plan.md): the quick menu mid-fight on Game Mode.

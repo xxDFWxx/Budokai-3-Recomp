@@ -1,0 +1,1192 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 927ae7d..fb7779b 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -386,6 +386,9 @@ add_library(ps2_runtime STATIC
+     src/lib/player_settings.cpp
+     src/lib/host/rumble.cpp
+     src/lib/host/host_rumble.cpp
++    src/lib/host/quickmenu_combo.cpp
++    src/lib/host/quickmenu_panel.cpp
++    src/lib/host/quickmenu_ui.cpp
+     src/lib/gs/ps2_gs_memory.cpp
+     src/lib/gs/gs_frontend.cpp
+     src/lib/gs/gs_cpu_backend.cpp
+diff --git a/ps2xRuntime/src/lib/host/host_rumble.cpp b/ps2xRuntime/src/lib/host/host_rumble.cpp
+index 511c1b5..d707544 100644
+--- a/ps2xRuntime/src/lib/host/host_rumble.cpp
++++ b/ps2xRuntime/src/lib/host/host_rumble.cpp
+@@ -32,25 +32,32 @@ namespace host_rumble
+             return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+         }
+ 
++        // From settings.txt / the launch option at start; the quick menu can change them (setSettings).
++        std::atomic<int> g_on{-1};       // -1 = not read yet
++        std::atomic<int> g_strength{-1}; // percent
++
+         bool settingOn()
+         {
+-            static const bool on = [] {
++            if (g_on.load(std::memory_order_relaxed) < 0)
++            {
+                 const char *v = std::getenv("PS2X_RUMBLE");
+-                return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0));
+-            }();
+-            return on;
++                int expected = -1;
++                g_on.compare_exchange_strong(expected, (v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0)) ? 0 : 1);
++            }
++            return g_on.load(std::memory_order_relaxed) == 1;
+         }
+ 
+         float settingStrength()
+         {
+-            static const float s = [] {
++            if (g_strength.load(std::memory_order_relaxed) < 0)
++            {
+                 const char *v = std::getenv("PS2X_RUMBLE_STRENGTH");
+-                if (!v || !*v)
+-                    return 1.0f;
+-                const int n = std::atoi(v);
+-                return (n < 0 ? 0 : n > 100 ? 100 : n) / 100.0f;
+-            }();
+-            return s;
++                int n = (v && *v) ? std::atoi(v) : 100;
++                n = n < 0 ? 0 : n > 100 ? 100 : n;
++                int expected = -1;
++                g_strength.compare_exchange_strong(expected, n);
++            }
++            return g_strength.load(std::memory_order_relaxed) / 100.0f;
+         }
+ 
+         bool trace()
+@@ -120,10 +127,24 @@ namespace host_rumble
+ 
+     void setPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
+ 
++    void setSettings(bool on, int strength)
++    {
++        g_on.store(on ? 1 : 0, std::memory_order_relaxed);
++        g_strength.store(strength < 0 ? 0 : strength > 100 ? 100 : strength, std::memory_order_relaxed);
++        g_sentAny = false; // send the new strength at the next pump
++    }
++
+     void pump()
+     {
+         if (!settingOn())
++        {
++            if (g_dev.is_open() && g_sentAny && (g_sent.smallOn || g_sent.large))
++            {
++                g_dev.stop(); // switched off in the quick menu mid-buzz
++                g_sent = Motor{};
++            }
+             return;
++        }
+         const int64_t now = nowMs();
+         Motor game;
+         {
+diff --git a/ps2xRuntime/src/lib/host/host_rumble.h b/ps2xRuntime/src/lib/host/host_rumble.h
+index a1d73af..905315c 100644
+--- a/ps2xRuntime/src/lib/host/host_rumble.h
++++ b/ps2xRuntime/src/lib/host/host_rumble.h
+@@ -27,6 +27,9 @@ namespace host_rumble
+     // The quick menu: true stops vibration and holds it off until false.
+     void setPaused(bool paused);
+ 
++    // Beta 2 quick menu: change the vibration settings while playing (strength 0..100).
++    void setSettings(bool on, int strength);
++
+     // Render thread, once a frame (after EndDrawing).
+     void pump();
+     // On exit: stop and release the device.
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_combo.cpp b/ps2xRuntime/src/lib/host/quickmenu_combo.cpp
+new file mode 100644
+index 0000000..ce711de
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_combo.cpp
+@@ -0,0 +1,57 @@
++#include "quickmenu_combo.h"
++
++#include <algorithm>
++
++namespace b3qm {
++ComboOutput QuickMenuCombo::update(uint16_t raw, int64_t now) {
++    ComboOutput out;
++    const uint16_t pressed = raw & ~prev_;  // newly down this frame
++    prev_ = raw;
++    if (!cfg_.enabled) { st_ = State::Idle; out.game = raw; return out; }
++    const uint16_t others = raw & ~kSelect;
++    switch (st_) {
++        case State::Idle:
++            if (pressed & kSelect) {
++                if (raw & kStart) { out.open_panel = true; st_ = State::WaitRelease; return out; }
++                if (others) { st_ = State::PassThrough; out.game = raw; return out; }  // part of a chord: the game's
++                st_ = State::SelectPending;
++                t0_ = now;
++                out.game = others;  // Select held back for now
++                return out;
++            }
++            out.game = raw;
++            return out;
++        case State::SelectPending:
++            if (!(raw & kSelect)) {  // released before the hold time: a tap, so the game gets it now
++                st_ = State::ForwardTap;
++                pressed_for_ = now - t0_;
++                t0_ = now;
++                out.game = raw | kSelect;
++                return out;
++            }
++            if (raw & kStart) { out.open_panel = true; st_ = State::WaitRelease; return out; }
++            if (pressed & ~kSelect) { st_ = State::PassThrough; out.game = raw; return out; }  // chord after all
++            if (now - t0_ >= cfg_.hold_ms) { out.open_panel = true; st_ = State::WaitRelease; return out; }
++            out.game = others;
++            return out;
++        case State::ForwardTap:
++            if (now - t0_ >= std::max<int64_t>(cfg_.tap_ms, pressed_for_)) {
++                st_ = State::Idle;
++                return update(raw, now);  // handle this frame's buttons normally (prev_ already updated)
++            }
++            out.game = raw | kSelect;
++            return out;
++        case State::PassThrough:
++            if (!(raw & kSelect)) st_ = State::Idle;
++            out.game = raw;
++            return out;
++        case State::WaitRelease:
++            if (raw == 0) st_ = State::Idle;
++            return out;  // nothing reaches the game
++    }
++    out.game = raw;
++    return out;
++}
++
++void QuickMenuCombo::panel_closed() { st_ = State::WaitRelease; }
++}  // namespace b3qm
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_combo.h b/ps2xRuntime/src/lib/host/quickmenu_combo.h
+new file mode 100644
+index 0000000..9cfe8ff
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_combo.h
+@@ -0,0 +1,46 @@
++// Beta 2 prep: the button logic for the in-game quick menu (settings panel).
++// Decided 2026-12-24: hold Select (about 0.5 s) or press Select+Start to open the panel, while a quick tap of Select
++// still reaches the game (its "SELECT : Help"). Pure logic, no window or game code: feed it the pad's buttons each
++// frame and send the game what it returns.
++#pragma once
++#include <cstdint>
++
++namespace b3qm {
++// PS2 pad bits (libpad order, pressed = 1).
++enum : uint16_t {
++    kSelect = 1u << 0, kL3 = 1u << 1, kR3 = 1u << 2, kStart = 1u << 3,
++    kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
++    kL2 = 1u << 8, kR2 = 1u << 9, kL1 = 1u << 10, kR1 = 1u << 11,
++    kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15,
++};
++
++struct ComboConfig {
++    int hold_ms = 500;      // hold Select this long to open the panel
++    int tap_ms = 100;       // a released quick tap reaches the game as a press this long
++    bool enabled = true;    // off: every button goes straight to the game
++};
++
++struct ComboOutput {
++    uint16_t game = 0;        // buttons the game should see this frame
++    bool open_panel = false;  // true on the one frame the panel should open
++};
++
++class QuickMenuCombo {
++public:
++    explicit QuickMenuCombo(ComboConfig c = {}) : cfg_(c) {}
++    // raw = the pad's buttons now; now_ms = a steady clock in milliseconds.
++    ComboOutput update(uint16_t raw, int64_t now_ms);
++    // Call when the panel closes: the game sees no buttons until every button is let go, so the press that closed
++    // the panel (B, Select) doesn't also reach the game.
++    void panel_closed();
++    void set_config(ComboConfig c) { cfg_ = c; }
++
++private:
++    enum class State { Idle, SelectPending, ForwardTap, PassThrough, WaitRelease };
++    ComboConfig cfg_;
++    State st_ = State::Idle;
++    int64_t t0_ = 0;          // when Select went down (pending) or the tap started (forwarding)
++    int64_t pressed_for_ = 0; // how long the tapped Select was held, so the game gets at least that
++    uint16_t prev_ = 0;
++};
++}  // namespace b3qm
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.cpp b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
+new file mode 100644
+index 0000000..7f7a47c
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
+@@ -0,0 +1,245 @@
++// Beta 2: the in-game quick menu panel (model). See quickmenu_panel.h.
++#include "quickmenu_panel.h"
++
++#include <algorithm>
++#include <cstdlib>
++
++namespace b3qm
++{
++    namespace
++    {
++        constexpr int64_t kRepeatDelayMs = 400;
++        constexpr int64_t kRepeatEveryMs = 110;
++
++        std::string trim(const std::string &s)
++        {
++            const auto b = s.find_first_not_of(" \t\r");
++            if (b == std::string::npos)
++                return "";
++            return s.substr(b, s.find_last_not_of(" \t\r") - b + 1);
++        }
++
++        std::string lower(std::string s)
++        {
++            for (char &c : s)
++                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++            return s;
++        }
++    }
++
++    const std::vector<Row> &rows()
++    {
++        static const std::vector<Row> r = {
++            {"resume", "Back to the game", "", RowKind::Action, Applies::Action, {}, 0, 0, 0, ""},
++            {"volume", "Volume", "The game's sound", RowKind::Range, Applies::Now, {}, 0, 100, 10, "100"},
++            {"rumble", "Vibration", "Controller vibration", RowKind::Choice, Applies::Now,
++             {{"on", "On"}, {"off", "Off"}}, 0, 0, 0, "on"},
++            {"rumble_strength", "Vibration strength", "How strong, when vibration is on", RowKind::Range, Applies::Now, {},
++             0, 100, 10, "100"},
++            {"sharpen", "Sharpening", "Crisper edges. Off is the original look", RowKind::Choice, Applies::Now,
++             {{"off", "Off"}, {"on", "On"}}, 0, 0, 0, "off"},
++            {"sharpen_strength", "Sharpening strength", "How strong, when sharpening is on", RowKind::Range,
++             Applies::Now, {}, 0, 100, 5, "50"},
++            {"fxaa", "Smooth edges (FXAA)", "Softens jagged edges a little", RowKind::Choice, Applies::Now,
++             {{"off", "Off"}, {"on", "On"}}, 0, 0, 0, "off"},
++            {"brightness", "Brightness", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"contrast", "Contrast", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"saturation", "Colour strength", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"gamma", "Gamma", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"sound_timing", "Sound timing", "Steady: smoothest music. Low delay: if hits sound late", RowKind::Choice,
++             Applies::NextStart, {{"steady", "Steady"}, {"low_delay", "Low delay"}}, 0, 0, 0, "steady"},
++            {"widescreen", "Picture shape", "16:10 fills the Steam Deck screen", RowKind::Choice, Applies::NextStart,
++             {{"4:3", "4:3 (original)"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"auto", "Fit the window"}}, 0, 0, 0, "4:3"},
++            {"upscale", "Resolution", "Higher is sharper; 3x may dip on a Steam Deck", RowKind::Choice,
++             Applies::NextStart, {{"1", "1x"}, {"2", "2x"}, {"3", "3x"}}, 0, 0, 0, "1"},
++            {"quit", "Quit the game", "Back to Steam. Progress since your last save is lost", RowKind::Action, Applies::Action, {}, 0, 0,
++             0, ""},
++        };
++        return r;
++    }
++
++    Panel::Panel(const Values &current)
++    {
++        for (const Row &row : rows())
++        {
++            if (row.kind == RowKind::Action)
++                continue;
++            const auto it = current.find(row.key);
++            std::string v = it != current.end() ? it->second : std::string(row.def);
++            // Values the panel can't show (smooth200, classic...) display as the nearest choice but aren't changed
++            // unless the player changes them.
++            m_values[row.key] = v;
++        }
++    }
++
++    std::string Panel::valueLabel(const Row &row) const
++    {
++        const auto it = m_values.find(row.key);
++        if (it == m_values.end())
++            return "";
++        if (row.kind == RowKind::Range)
++            return it->second;
++        for (const ChoiceItem &c : row.choices)
++            if (it->second == c.value)
++                return c.label;
++        if (std::string(row.key) == "sound_timing")
++            return (it->second == "classic" || it->second == "smooth150") ? it->second : "Steady";
++        return it->second;
++    }
++
++    bool Panel::nextStartPending() const
++    {
++        for (const std::string &k : m_changed)
++            for (const Row &row : rows())
++                if (k == row.key && row.applies == Applies::NextStart)
++                    return true;
++        return false;
++    }
++
++    void Panel::step(const Row &row, int dir)
++    {
++        std::string &v = m_values[row.key];
++        const std::string before = v;
++        if (row.kind == RowKind::Range)
++        {
++            int n = std::atoi(v.c_str());
++            n = std::clamp(n + dir * row.step, row.min, row.max);
++            v = std::to_string(n);
++        }
++        else if (row.kind == RowKind::Choice)
++        {
++            const int count = static_cast<int>(row.choices.size());
++            int i = 0;
++            while (i < count && v != row.choices[i].value)
++                ++i;
++            if (i == count)
++                i = 0; // an unlisted value: the first step lands on the first choice
++            else
++                i = (i + dir + count) % count;
++            v = row.choices[i].value;
++        }
++        if (v != before && std::find(m_changed.begin(), m_changed.end(), row.key) == m_changed.end())
++            m_changed.push_back(row.key);
++    }
++
++    PanelEvent Panel::update(uint16_t buttons, int64_t nowMs)
++    {
++        PanelEvent ev;
++        if (!m_started)
++        {
++            m_started = true;
++            // First frame: whatever is held now (the Select that opened the panel) is ignored until let go.
++            m_heldAtOpen = buttons;
++            m_prev = buttons;
++            return ev;
++        }
++        m_heldAtOpen &= buttons;
++        const uint16_t live = static_cast<uint16_t>(buttons & ~m_heldAtOpen);
++        const uint16_t pressed = static_cast<uint16_t>(live & ~(m_prev & ~m_heldAtOpen));
++        m_prev = buttons;
++
++        // Held Up/Down/Left/Right repeat.
++        uint16_t act = pressed;
++        constexpr uint16_t kRepeatable = kPadUp | kPadDown | kPadLeft | kPadRight;
++        if (const uint16_t newDir = pressed & kRepeatable)
++        {
++            m_repeatButton = static_cast<uint16_t>(newDir & (~newDir + 1)); // lowest new one
++            m_repeatAt = nowMs + kRepeatDelayMs;
++        }
++        else if (m_repeatButton && (live & m_repeatButton) && nowMs >= m_repeatAt)
++        {
++            act |= m_repeatButton;
++            m_repeatAt = nowMs + kRepeatEveryMs;
++        }
++        else if (!(live & m_repeatButton))
++            m_repeatButton = 0;
++
++        const std::vector<Row> &r = rows();
++        const int count = static_cast<int>(r.size());
++        if (act & (kPadCircle | kPadStart | kPadSelect))
++        {
++            ev.type = PanelEvent::Close;
++            m_quitArmed = false;
++            return ev;
++        }
++        if (act & (kPadUp | kPadDown))
++        {
++            m_selected = (m_selected + ((act & kPadDown) ? 1 : count - 1)) % count;
++            m_quitArmed = false;
++            return ev;
++        }
++        const Row &row = r[static_cast<size_t>(m_selected)];
++        if (act & (kPadLeft | kPadRight))
++        {
++            m_quitArmed = false;
++            if (row.kind == RowKind::Action)
++                return ev;
++            const std::string before = m_values[row.key];
++            step(row, (act & kPadRight) ? 1 : -1);
++            if (m_values[row.key] != before)
++                ev = {PanelEvent::Changed, row.key};
++            return ev;
++        }
++        if (act & kPadCross)
++        {
++            if (std::string(row.key) == "resume")
++                ev.type = PanelEvent::Close;
++            else if (std::string(row.key) == "quit")
++            {
++                if (m_quitArmed)
++                    ev.type = PanelEvent::Quit;
++                m_quitArmed = !m_quitArmed;
++            }
++            else if (row.kind == RowKind::Choice)
++            {
++                const std::string before = m_values[row.key];
++                step(row, 1);
++                if (m_values[row.key] != before)
++                    ev = {PanelEvent::Changed, row.key};
++            }
++        }
++        return ev;
++    }
++
++    std::string setSettingsText(const std::string &oldText, const Values &changes)
++    {
++        std::vector<std::string> lines;
++        std::size_t pos = 0;
++        while (pos < oldText.size())
++        {
++            std::size_t nl = oldText.find('\n', pos);
++            if (nl == std::string::npos)
++                nl = oldText.size();
++            lines.push_back(oldText.substr(pos, nl - pos));
++            pos = nl + 1;
++        }
++        std::map<std::string, bool> done;
++        for (std::string &line : lines)
++        {
++            const std::size_t hash = line.find('#');
++            const std::string body = line.substr(0, hash);
++            const std::size_t eq = body.find('=');
++            if (eq == std::string::npos)
++                continue;
++            const std::string key = lower(trim(body.substr(0, eq)));
++            const auto it = changes.find(key);
++            if (it == changes.end())
++                continue;
++            if (done[key])
++            {
++                line = "# " + line + "    # replaced by the line above (quick menu)";
++                continue;
++            }
++            const std::string comment = hash == std::string::npos ? std::string() : "    " + line.substr(hash);
++            line = key + " = " + it->second + comment;
++            done[key] = true;
++        }
++        std::string out;
++        for (const std::string &line : lines)
++            out += line + "\n";
++        for (const auto &[key, value] : changes)
++            if (!done[key])
++                out += key + " = " + value + "    # set in the quick menu\n";
++        return out;
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.h b/ps2xRuntime/src/lib/host/quickmenu_panel.h
+new file mode 100644
+index 0000000..d85ef1a
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_panel.h
+@@ -0,0 +1,100 @@
++// Beta 2: the in-game quick menu panel (model only: rows, values, buttons, saving). No window code; see quickmenu_ui.cpp
++// for drawing and the game side. Values use settings.txt's keys and words, so the file, the launcher and the panel agree.
++#pragma once
++#include <cstdint>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace b3qm
++{
++    enum class RowKind
++    {
++        Choice, // left/right steps through a list of words
++        Range,  // left/right steps a number
++        Action  // A runs it
++    };
++    enum class Applies
++    {
++        Now,       // takes effect while the menu is open
++        NextStart, // saved now, used the next time the game starts
++        Action
++    };
++
++    struct ChoiceItem
++    {
++        const char *value; // as in settings.txt
++        const char *label; // as shown
++    };
++
++    struct Row
++    {
++        const char *key; // settings.txt key, or "resume" / "quit"
++        const char *label;
++        const char *help;
++        RowKind kind;
++        Applies applies;
++        std::vector<ChoiceItem> choices; // Choice
++        int min = 0, max = 0, step = 0;  // Range
++        const char *def = "";            // the default, as in settings.txt (Choice/Range)
++    };
++
++    // Every row, in order. Same defaults as the game's settings reader (player_settings.cpp).
++    const std::vector<Row> &rows();
++
++    using Values = std::map<std::string, std::string>; // key -> settings.txt value
++
++    // PS2 pad bits (pressed = 1), as in quickmenu_combo.h.
++    enum : uint16_t
++    {
++        kPadSelect = 1u << 0, kPadStart = 1u << 3, kPadUp = 1u << 4, kPadRight = 1u << 5, kPadDown = 1u << 6,
++        kPadLeft = 1u << 7, kPadCross = 1u << 14, kPadCircle = 1u << 13
++    };
++
++    struct PanelEvent
++    {
++        enum Type { None, Changed, Close, Quit } type = None;
++        std::string key; // Changed: which setting
++    };
++
++    class Panel
++    {
++    public:
++        // current: what the game is using now (missing keys = the default).
++        explicit Panel(const Values &current);
++
++        // Feed the pad (pressed = 1) every frame the panel is open. Up/Down move, Left/Right change (both repeat when held),
++        // Cross runs the selected action or steps a choice forward, Circle / Start / Select close. A button already held
++        // when the panel opened does nothing until it's let go.
++        PanelEvent update(uint16_t buttons, int64_t nowMs);
++
++        int selected() const { return m_selected; }
++        const Values &values() const { return m_values; }
++        std::string valueLabel(const Row &row) const;
++        // Keys the player changed (only these are saved; a launch option for an untouched key stays a launch option).
++        const std::vector<std::string> &changedKeys() const { return m_changed; }
++        // True once a "next start" setting has changed (the panel says "Some changes apply next time the game starts").
++        bool nextStartPending() const;
++        // Quit asks twice: the first Cross arms it ("Press again to quit"), anything else disarms.
++        bool quitArmed() const { return m_quitArmed; }
++
++        // For tests and the screenshot harness.
++        void select(int row) { m_selected = row; }
++
++    private:
++        void step(const Row &row, int dir);
++        Values m_values;
++        std::vector<std::string> m_changed;
++        int m_selected = 0;
++        bool m_started = false;
++        uint16_t m_prev = 0;
++        uint16_t m_heldAtOpen = 0;
++        int64_t m_repeatAt = 0;
++        uint16_t m_repeatButton = 0;
++        bool m_quitArmed = false;
++    };
++
++    // settings.txt with the given keys set: replaces each key's existing line (keeping its comment), or adds a line at
++    // the end. Other lines, comments and unknown keys stay exactly as they were.
++    std::string setSettingsText(const std::string &oldText, const Values &changes);
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_ui.cpp b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
+new file mode 100644
+index 0000000..d1191b8
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
+@@ -0,0 +1,352 @@
++// Beta 2: the in-game quick menu (see quickmenu_ui.h).
++#include "quickmenu_ui.h"
++
++#include "host_rumble.h"
++#include "quickmenu_combo.h"
++#include "quickmenu_panel.h"
++
++#include "../player_settings.h"
++#include "../ps2_audio_stream.h"
++#include "ps2_runtime.h"
++#include "raylib.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++#include <sstream>
++#include <string>
++
++uint16_t ps2HostButtonsDown(); // ps2_pad.cpp
++
++namespace quickmenu
++{
++    namespace
++    {
++        // Shared between the pad thread and the render thread.
++        std::atomic<bool> g_openRequested{false};
++        std::atomic<bool> g_closed{false}; // the pad thread calls combo.panel_closed() on its next read
++        std::atomic<bool> g_open{false};
++        std::atomic<GraphicsHook> g_graphicsHook{nullptr};
++
++        int64_t nowMs()
++        {
++            using namespace std::chrono;
++            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
++        }
++
++        bool enabled()
++        {
++            static const bool on = [] {
++                const char *v = std::getenv("PS2X_QUICKMENU");
++                return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0));
++            }();
++            return on;
++        }
++
++        bool isGraphicsKey(const std::string &k)
++        {
++            return k == "sharpen" || k == "sharpen_strength" || k == "fxaa" || k == "brightness" || k == "contrast" ||
++                   k == "saturation" || k == "gamma";
++        }
++
++        bool appliesNow(const b3qm::Row &row)
++        {
++            if (row.applies != b3qm::Applies::Now)
++                return false;
++            return !isGraphicsKey(row.key) || g_graphicsHook.load() != nullptr;
++        }
++
++        // ---- render-thread state ----
++        std::unique_ptr<b3qm::Panel> g_panel;
++        Font g_font{};
++        bool g_fontLoaded = false;
++        bool g_ownFont = false;
++        std::string g_saveMessage;
++
++        void loadFont()
++        {
++            if (g_fontLoaded)
++                return;
++            g_fontLoaded = true;
++            std::vector<std::string> candidates;
++            if (const char *f = std::getenv("B3_FONT"))
++                candidates.push_back(f);
++            for (const char *p : {"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
++                                  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
++                                  "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
++                                  "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
++                                  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"})
++                candidates.push_back(p);
++            for (const std::string &path : candidates)
++            {
++                std::error_code ec;
++                if (path.empty() || !std::filesystem::exists(path, ec))
++                    continue;
++                Font f = LoadFontEx(path.c_str(), 48, nullptr, 0);
++                if (f.texture.id != 0 && f.glyphCount > 0)
++                {
++                    g_font = f;
++                    g_ownFont = true;
++                    SetTextureFilter(g_font.texture, TEXTURE_FILTER_BILINEAR);
++                    return;
++                }
++                UnloadFont(f);
++            }
++            g_font = GetFontDefault();
++        }
++
++        void text(const std::string &s, float x, float y, float size, Color c)
++        {
++            DrawTextEx(g_font, s.c_str(), {x, y}, size, size * 0.02f, c);
++        }
++
++        float textWidth(const std::string &s, float size) { return MeasureTextEx(g_font, s.c_str(), size, size * 0.02f).x; }
++
++        // The launcher's colours, so the two look like one program.
++        const Color kPanel{28, 32, 42, 240};
++        const Color kRow{36, 41, 54, 255};
++        const Color kRowHi{52, 59, 78, 255};
++        const Color kAccent{242, 140, 40, 255};
++        const Color kText{236, 238, 242, 255};
++        const Color kMuted{150, 156, 170, 255};
++        const Color kWarn{235, 95, 85, 255};
++
++        void applyLive(const std::string &key, const std::string &value)
++        {
++            const b3qm::Values &v = g_panel->values();
++            if (key == "volume")
++                spu2AudioSetVolume(std::atoi(value.c_str()));
++            else if (key == "rumble" || key == "rumble_strength")
++                host_rumble::setSettings(v.at("rumble") == "on", std::atoi(v.at("rumble_strength").c_str()));
++            else if (isGraphicsKey(key))
++                if (GraphicsHook hook = g_graphicsHook.load())
++                    hook(key.c_str(), value.c_str());
++        }
++
++        void save()
++        {
++            const std::vector<std::string> &changed = g_panel->changedKeys();
++            if (changed.empty())
++                return;
++            const std::string &path = player_settings::filePath();
++            if (path.empty() || path == "none")
++            {
++                std::fprintf(stderr, "[quickmenu] settings file off: changes last until the game is closed\n");
++                return;
++            }
++            std::string old;
++            if (std::ifstream in{path}; in)
++            {
++                std::stringstream ss;
++                ss << in.rdbuf();
++                old = ss.str();
++            }
++            b3qm::Values changes;
++            for (const std::string &k : changed)
++                changes[k] = g_panel->values().at(k);
++            // Write next to the file, then rename over it, so a crash mid-write can't leave half a settings file.
++            const std::string tmp = path + ".new";
++            {
++                std::ofstream out{tmp, std::ios::trunc};
++                out << b3qm::setSettingsText(old, changes);
++                if (!out)
++                {
++                    std::fprintf(stderr, "[quickmenu] couldn't write %s: changes last until the game is closed\n", tmp.c_str());
++                    return;
++                }
++            }
++            std::error_code ec;
++            std::filesystem::rename(tmp, path, ec);
++            if (ec)
++                std::fprintf(stderr, "[quickmenu] couldn't save %s (%s)\n", path.c_str(), ec.message().c_str());
++            else
++                std::fprintf(stderr, "[quickmenu] saved %zu change(s) to %s\n", changed.size(), path.c_str());
++        }
++
++        void open(PS2Runtime &rt)
++        {
++            b3qm::Values current;
++            for (const auto &[k, v] : player_settings::valuesInUse())
++                current[k] = v;
++            g_panel = std::make_unique<b3qm::Panel>(current);
++            loadFont();
++            rt.setGamePaused(true);
++            g_open.store(true);
++            std::fprintf(stderr, "[quickmenu] open\n");
++        }
++
++        void close(PS2Runtime &rt)
++        {
++            save();
++            g_panel.reset();
++            g_open.store(false);
++            g_closed.store(true); // before resuming, so the pad thread sees it on its first read
++            rt.setGamePaused(false);
++            std::fprintf(stderr, "[quickmenu] closed\n");
++        }
++
++        void draw()
++        {
++            const float W = static_cast<float>(GetScreenWidth());
++            const float H = static_cast<float>(GetScreenHeight());
++            DrawRectangle(0, 0, static_cast<int>(W), static_cast<int>(H), Color{0, 0, 0, 150});
++
++            const float s = H / 800.0f; // laid out for the Deck's 1280x800, scaled to the window
++            const float pw = std::min(W - 40.0f * s, 880.0f * s);
++            const float px = (W - pw) / 2.0f;
++            const float top = 36.0f * s, bottom = H - 36.0f * s;
++            DrawRectangleRounded({px, top, pw, bottom - top}, 0.03f, 8, kPanel);
++
++            text("Quick menu", px + 32 * s, top + 22 * s, 40 * s, kText);
++            const std::string sub = "Game paused";
++            text(sub, px + pw - 32 * s - textWidth(sub, 24 * s), top + 34 * s, 24 * s, kAccent);
++
++            const std::vector<b3qm::Row> &rows = b3qm::rows();
++            const float rowH = 50.0f * s, gap = 6.0f * s;
++            const float listTop = top + 84 * s;
++            const float listBottom = bottom - 96 * s;
++            const int visible = std::max(1, static_cast<int>((listBottom - listTop) / (rowH + gap)));
++            const int sel = g_panel->selected();
++            const int count = static_cast<int>(rows.size());
++            int first = std::clamp(sel - visible / 2, 0, std::max(0, count - visible));
++
++            for (int i = first; i < std::min(count, first + visible); ++i)
++            {
++                const b3qm::Row &row = rows[static_cast<size_t>(i)];
++                const float y = listTop + static_cast<float>(i - first) * (rowH + gap);
++                const bool hi = i == sel;
++                DrawRectangleRounded({px + 24 * s, y, pw - 48 * s, rowH}, 0.15f, 6, hi ? kRowHi : kRow);
++                if (hi)
++                    DrawRectangle(static_cast<int>(px + 24 * s), static_cast<int>(y), static_cast<int>(5 * s),
++                                  static_cast<int>(rowH), kAccent);
++                const bool isQuit = std::strcmp(row.key, "quit") == 0;
++                std::string label = row.label;
++                if (isQuit && g_panel->quitArmed())
++                    label = "Press A again to quit";
++                text(label, px + 46 * s, y + (rowH - 26 * s) / 2, 26 * s, isQuit && g_panel->quitArmed() ? kWarn : kText);
++                if (row.kind != b3qm::RowKind::Action)
++                {
++                    std::string value = g_panel->valueLabel(row);
++                    if (!appliesNow(row))
++                        value += "  (next start)";
++                    const float vs = 24 * s;
++                    const float vx = px + pw - 48 * s - textWidth(value, vs) - (hi ? 30 * s : 0);
++                    text(value, vx, y + (rowH - vs) / 2, vs, hi ? kAccent : kMuted);
++                    if (hi)
++                    {
++                        text("<", vx - 22 * s, y + (rowH - vs) / 2, vs, kAccent);
++                        text(">", px + pw - 60 * s, y + (rowH - vs) / 2, vs, kAccent);
++                    }
++                }
++            }
++            if (first > 0)
++                text("...", px + pw / 2, listTop - 26 * s, 22 * s, kMuted);
++            if (first + visible < count)
++                text("...", px + pw / 2, listBottom - 4 * s, 22 * s, kMuted);
++
++            // Help for the selected row, then the button hints.
++            const b3qm::Row &cur = rows[static_cast<size_t>(sel)];
++            std::string help = cur.help;
++            if (cur.kind != b3qm::RowKind::Action && !appliesNow(cur))
++                help += help.empty() ? "Saved now, used the next time the game starts" : ". Saved now, used next start";
++            else if (isGraphicsKey(cur.key))
++                help += ". Shows when you go back to the game"; // the paused picture is the last frame drawn
++            text(help, px + 32 * s, bottom - 84 * s, 22 * s, kMuted);
++            bool pending = false;
++            for (const std::string &k : g_panel->changedKeys())
++                for (const b3qm::Row &row : rows)
++                    if (k == row.key && !appliesNow(row))
++                        pending = true;
++            const std::string hints = "A  Select     Left/Right  Change     B  Back to the game";
++            text(hints, px + 32 * s, bottom - 48 * s, 22 * s, kText);
++            if (pending)
++            {
++                const std::string note = "Some changes apply next start";
++                text(note, px + pw - 32 * s - textWidth(note, 22 * s), bottom - 48 * s, 22 * s, kAccent);
++            }
++        }
++
++        // Testing: one automatic open, screenshot and close.
++        void screenshotTest(PS2Runtime &rt)
++        {
++            static const char *path = std::getenv("PS2X_QUICKMENU_SHOT");
++            if (!path || !*path)
++                return;
++            static const double at = [] {
++                const char *v = std::getenv("PS2X_QUICKMENU_SHOT_AT");
++                return v ? std::atof(v) : 20.0;
++            }();
++            static int stage = 0; // 0 waiting, 1 open, 2 done
++            static int frames = 0;
++            if (stage == 0 && GetTime() >= at)
++            {
++                open(rt);
++                if (const char *row = std::getenv("PS2X_QUICKMENU_SHOT_ROW"))
++                    g_panel->select(std::atoi(row));
++                stage = 1;
++            }
++            else if (stage == 1 && ++frames == 30)
++            {
++                TakeScreenshot(path); // raylib saves relative to the working folder unless the path is absolute
++                std::fprintf(stderr, "[quickmenu] screenshot %s\n", path);
++            }
++            else if (stage == 1 && frames > 60)
++            {
++                close(rt);
++                stage = 2;
++            }
++        }
++    }
++
++    void setGraphicsHook(GraphicsHook hook) { g_graphicsHook.store(hook); }
++
++    bool isOpen() { return g_open.load(); }
++
++    uint16_t filterGameButtons(uint16_t pressed)
++    {
++        if (!enabled())
++            return pressed;
++        static b3qm::QuickMenuCombo combo;
++        if (g_closed.exchange(false))
++            combo.panel_closed();
++        const b3qm::ComboOutput out = combo.update(pressed, nowMs());
++        if (out.open_panel)
++            g_openRequested.store(true);
++        return out.game;
++    }
++
++    void frame(PS2Runtime &rt)
++    {
++        screenshotTest(rt);
++        if (!g_panel && g_openRequested.exchange(false))
++            open(rt);
++        if (!g_panel)
++            return;
++        const b3qm::PanelEvent ev = g_panel->update(ps2HostButtonsDown(), nowMs());
++        if (ev.type == b3qm::PanelEvent::Changed)
++        {
++            for (const b3qm::Row &row : b3qm::rows())
++                if (ev.key == row.key && appliesNow(row))
++                    applyLive(ev.key, g_panel->values().at(ev.key));
++        }
++        else if (ev.type == b3qm::PanelEvent::Close)
++        {
++            close(rt);
++            return;
++        }
++        else if (ev.type == b3qm::PanelEvent::Quit)
++        {
++            save();
++            std::fprintf(stderr, "[quickmenu] quit\n");
++            rt.requestStop();
++            return;
++        }
++        draw();
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_ui.h b/ps2xRuntime/src/lib/host/quickmenu_ui.h
+new file mode 100644
+index 0000000..89a94ae
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_ui.h
+@@ -0,0 +1,28 @@
++// Beta 2: the in-game quick menu (hold Select, or Select+Start). Pauses the game and shows the panel over the frozen
++// picture. Settings off: PS2X_QUICKMENU=off passes Select straight through (no menu).
++#pragma once
++#include <cstdint>
++
++class PS2Runtime;
++
++namespace quickmenu
++{
++    // Guest pad thread, player 1, every pad read: takes the buttons held (pressed = 1) and returns what the game should
++    // see. Asks the render thread to open the menu when the combo is made.
++    uint16_t filterGameButtons(uint16_t pressed);
++
++    // Render thread, every frame, after the game's picture is drawn and before EndDrawing(). Opens, runs and draws the
++    // menu; pauses and resumes the game.
++    void frame(PS2Runtime &rt);
++
++    bool isOpen();
++
++    // The graphics renderer registers this so sharpening, FXAA and colour apply while the menu is open. Without it those
++    // rows say "next start". Called on the render thread with settings.txt's key and value; the renderer must apply them
++    // on its own thread (e.g. at its next frame).
++    using GraphicsHook = void (*)(const char *key, const char *value);
++    void setGraphicsHook(GraphicsHook hook);
++
++    // Testing: PS2X_QUICKMENU_SHOT=<file.png> opens the menu once (after PS2X_QUICKMENU_SHOT_AT seconds, default 20),
++    // saves a screenshot and closes it again.
++}
+diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
+index d270f1a..7f5f1f3 100644
+--- a/ps2xRuntime/src/lib/player_settings.cpp
++++ b/ps2xRuntime/src/lib/player_settings.cpp
+@@ -121,6 +121,15 @@ namespace player_settings
+         return p;
+     }
+ 
++    namespace
++    {
++        std::string g_filePath;
++        std::vector<std::pair<std::string, std::string>> g_inUse;
++    }
++
++    const std::string &filePath() { return g_filePath; }
++    const std::vector<std::pair<std::string, std::string>> &valuesInUse() { return g_inUse; }
++
+     void apply()
+     {
+         static bool s_done = false;
+@@ -177,7 +186,9 @@ namespace player_settings
+             if (env && *env && !valid(k[i], env))
+                 setenv(k[i].env, r[i].value.c_str(), 1);
+             summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++            g_inUse.emplace_back(k[i].name, r[i].value);
+         }
++        g_filePath = path;
+         std::fprintf(stderr, "[settings] %s: %s; %s\n", path.c_str(),
+                      path == "none" ? "settings file off (PS2X_SETTINGS=none)" : read ? "read" : "not found", summary.c_str());
+     }
+diff --git a/ps2xRuntime/src/lib/player_settings.h b/ps2xRuntime/src/lib/player_settings.h
+index 65985eb..76a6d1d 100644
+--- a/ps2xRuntime/src/lib/player_settings.h
++++ b/ps2xRuntime/src/lib/player_settings.h
+@@ -59,6 +59,11 @@ namespace player_settings
+     // program), resolve, set the environment variables that came from the file or replaced an invalid launch option,
+     // and print one summary line to stderr. Runs once.
+     void apply();
++
++    // Beta 2 quick menu: the settings file apply() read ("none" when off), and each key's value in use (key -> value),
++    // as resolved by apply(). Empty before apply() has run.
++    const std::string &filePath();
++    const std::vector<std::pair<std::string, std::string>> &valuesInUse();
+ }
+ 
+ #include "player_settings_resolve.inl"
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+index 7f06dd6..30bb472 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -180,6 +180,20 @@ namespace
+     std::atomic<uint64_t> g_pushedFrames{0};
+ }
+ 
++namespace
++{
++    std::atomic<AudioStream *> g_liveStream{nullptr};
++}
++
++void spu2AudioSetVolume(int percent)
++{
++    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
++#if !defined(PLATFORM_VITA)
++    if (AudioStream *s = g_liveStream.load(std::memory_order_acquire))
++        SetAudioStreamVolume(*s, static_cast<float>(percent) / 100.0f);
++#endif
++}
++
+ void spu2AudioSetPaused(bool paused)
+ {
+ #if !defined(PLATFORM_VITA)
+@@ -292,6 +306,7 @@ struct Spu2AudioOutput::Impl
+         SetAudioStreamCallback(stream, &fillHostAudio);
+         PlayAudioStream(stream);
+         started = true;
++        g_liveStream.store(&stream, std::memory_order_release);
+ #endif
+     }
+ 
+@@ -300,6 +315,7 @@ struct Spu2AudioOutput::Impl
+ #if !defined(PLATFORM_VITA)
+         if (started)
+         {
++            g_liveStream.store(nullptr, std::memory_order_release);
+             StopAudioStream(stream);
+             g_activeRing.store(nullptr, std::memory_order_release);
+             UnloadAudioStream(stream);
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
+index 426d853..985506b 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.h
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
+@@ -67,6 +67,8 @@ void spu2AudioTakeRateExtremes(double *lowest, double *highest);
+ // Beta 2 quick menu: while paused the device plays silence and the ring is left as it is, so sound carries on from the
+ // same place on resume with no underrun and no refill wait. Any thread.
+ void spu2AudioSetPaused(bool paused);
++// Beta 2 quick menu: change the volume while playing (0..100). Render thread.
++void spu2AudioSetVolume(int percent);
+ 
+ // Plays SPU2 output through the host audio device.
+ class Spu2AudioOutput
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 784d050..e3ba237 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -309,6 +309,7 @@ namespace deckpad
+ // -----------------------------------------------------------------------------------------------------------------
+ 
+ bool ps2GameInputHeld(); // ps2_runtime.cpp (Beta 2 quick menu)
++#include "host/quickmenu_ui.h"
+ 
+ // Called on the render thread right after EndDrawing() (which polls window events).
+ void ps2PadLatchHostInput()
+@@ -336,28 +337,11 @@ void ps2PadLatchHostInput()
+     }
+ }
+ 
+-bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
++// Player 1's buttons (active-low) and sticks (data[4..7]) from the Deck controller, a gamepad or the keyboard.
++// forGame = false (the quick menu reading the pad on the render thread) leaves the game's latched presses alone.
++static uint16_t hostPadButtonsActiveLow(uint8_t *data, bool forGame)
+ {
+-    if (!data || size < 32)
+-        return false;
+-
+-    std::memset(data, 0, 32);
+-    data[0] = 0x01;
+-    data[1] = kPadAnalogMarker;
+-    data[2] = 0xFF;
+-    data[3] = 0xFF;
+-    data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
+-
+-    // Host keyboard/gamepad drive player 1 only; other ports report a connected pad with
+-    // nothing pressed (previously every port mirrored player 1, so games saw both players
+-    // pressing every button at the same moment).
+-    if (port != 0)
+-        return true;
+-    // Beta 2 quick menu: the game gets no buttons while its menu is open (covers the moment between asking for the
+-    // pause and the game reaching it).
+-    if (ps2GameInputHeld())
+-        return true;
+-
++    (void)forGame;
+     uint16_t btns = 0xFFFFu;
+     constexpr int kGamepad = 0;
+     const bool useGamepad = IsGamepadAvailable(kGamepad);
+@@ -370,7 +354,7 @@ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+         // Deck controller, Steam's virtual gamepad and keyboard together; any of them can press a button.
+         deckpad::start();
+         const bool focused = deckpad::focused();
+-        const uint32_t pressed = deckpad::g_presses.exchange(0u, std::memory_order_relaxed);
++        const uint32_t pressed = forGame ? deckpad::g_presses.exchange(0u, std::memory_order_relaxed) : 0u;
+         if (deckpad::useHidraw())
+         {
+             if (focused)
+@@ -488,6 +472,42 @@ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+             clearBit(PAD_SELECT);
+     }
+ 
++    return btns;
++}
++
++// Beta 2 quick menu: player 1's buttons right now, pressed = 1 (render thread).
++uint16_t ps2HostButtonsDown()
++{
++    uint8_t scratch[32] = {};
++    return static_cast<uint16_t>(~hostPadButtonsActiveLow(scratch, false));
++}
++
++bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
++{
++    if (!data || size < 32)
++        return false;
++
++    std::memset(data, 0, 32);
++    data[0] = 0x01;
++    data[1] = kPadAnalogMarker;
++    data[2] = 0xFF;
++    data[3] = 0xFF;
++    data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
++
++    // Host keyboard/gamepad drive player 1 only; other ports report a connected pad with
++    // nothing pressed (previously every port mirrored player 1, so games saw both players
++    // pressing every button at the same moment).
++    if (port != 0)
++        return true;
++    // Beta 2 quick menu: the game gets no buttons while its menu is open (covers the moment between asking for the
++    // pause and the game reaching it).
++    if (ps2GameInputHeld())
++        return true;
++
++    uint16_t btns = hostPadButtonsActiveLow(data, true);
++    auto clearBit = [&btns](uint16_t mask)
++    { btns &= ~mask; };
++
+     // TEST ONLY (round 37): PS2X_KEY_STICK=1 = I/J/K/L push the left stick fully (scripted overworld routes; the d-pad does not
+     // steer there; also with a gamepad connected). Off by default: keyboard play is unchanged.
+     static const bool s_keyStick = [] { const char *v = std::getenv("PS2X_KEY_STICK"); return v && v[0] == '1'; }();
+@@ -513,6 +533,9 @@ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+         }
+     }
+ 
++    // Beta 2 quick menu: hold Select or press Select+Start opens it; a quick tap of Select still reaches the game.
++    btns = static_cast<uint16_t>(~quickmenu::filterGameButtons(static_cast<uint16_t>(~btns)));
++
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
+     return true;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index dd7bd9b..0d803bb 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -33,6 +33,7 @@
+ #include <sstream>
+ #include <functional>
+ #include "host/host_rumble.h"
++#include "host/quickmenu_ui.h"
+ extern std::function<uint32_t(uint8_t *, uint32_t)> g_ps2GsReadBack; // ps2_memory.cpp (VIF1 transfers to memory)
+ namespace gs_pcsx2_mirror { void setReadBackKind(int kind); } // gs/gs_pcsx2_mirror.cpp
+ namespace ps2_vu1_thread
+@@ -3335,6 +3336,7 @@ void PS2Runtime::run()
+         {
+             m_debugUiDrawCallback(*this, m_debugUiUserData);
+         }
++        quickmenu::frame(*this); // Beta 2: the quick menu, over the game's picture
+         EndDrawing();
+         ps2PadLatchHostInput();
+         host_rumble::pump(); // Beta 2: vibration

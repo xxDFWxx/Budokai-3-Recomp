@@ -1,0 +1,121 @@
+diff --git a/gs_pcsx2/bridge/gs_options_pcsx2.cpp b/gs_pcsx2/bridge/gs_options_pcsx2.cpp
+index aaf1b1c..2571f73 100644
+--- a/gs_pcsx2/bridge/gs_options_pcsx2.cpp
++++ b/gs_pcsx2/bridge/gs_options_pcsx2.cpp
+@@ -7,13 +7,26 @@
+ 
+ #include <cstdio>
+ #include <cstdlib>
++#include <cstring>
++#include <mutex>
+ 
+ namespace gs_options
+ {
++    namespace
++    {
++        std::mutex g_liveMutex;
++        Values g_live;       // what the player has now (starts as settings.txt)
++        bool g_livePending = false;
++    }
++
+     // Call in open(), after the upscale block and before EmuConfig.GS = config / GSopen().
+     void applyFromEnv(Pcsx2Config::GSOptions &config)
+     {
+         const Values v = read([](const char *n) { return std::getenv(n); });
++        {
++            std::lock_guard<std::mutex> lock(g_liveMutex);
++            g_live = v;
++        }
+         config.FXAA = v.fxaa;
+         config.CASMode = v.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled; // never SharpenAndResize: costs speed
+         config.CAS_Sharpness = static_cast<u8>(v.sharpenStrength);
+@@ -50,4 +63,43 @@ namespace gs_options
+         g_gs_device->CAS(tex, srcRect, srcUv, drawRect, true); // leaves tex unchanged if it fails
+         return tex;
+     }
++
++    void liveSet(const char *key, const char *value)
++    {
++        if (!key || !value)
++            return;
++        const int n = std::atoi(value);
++        const bool on = std::strcmp(value, "on") == 0;
++        std::lock_guard<std::mutex> lock(g_liveMutex);
++        if (std::strcmp(key, "fxaa") == 0) g_live.fxaa = on;
++        else if (std::strcmp(key, "sharpen") == 0) g_live.sharpen = on;
++        else if (std::strcmp(key, "sharpen_strength") == 0) g_live.sharpenStrength = n;
++        else if (std::strcmp(key, "brightness") == 0) g_live.brightness = n;
++        else if (std::strcmp(key, "contrast") == 0) g_live.contrast = n;
++        else if (std::strcmp(key, "saturation") == 0) g_live.saturation = n;
++        else if (std::strcmp(key, "gamma") == 0) g_live.gamma = n;
++        else return;
++        g_livePending = true;
++    }
++
++    void applyPendingLive()
++    {
++        Values v;
++        {
++            std::lock_guard<std::mutex> lock(g_liveMutex);
++            if (!g_livePending)
++                return;
++            g_livePending = false;
++            v = g_live;
++        }
++        GSConfig.FXAA = v.fxaa;
++        GSConfig.CASMode = v.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled;
++        GSConfig.CAS_Sharpness = static_cast<u8>(v.sharpenStrength);
++        GSConfig.ShadeBoost = v.shadeBoost();
++        GSConfig.ShadeBoost_Brightness = static_cast<u8>(v.brightness);
++        GSConfig.ShadeBoost_Contrast = static_cast<u8>(v.contrast);
++        GSConfig.ShadeBoost_Saturation = static_cast<u8>(v.saturation);
++        GSConfig.ShadeBoost_Gamma = static_cast<u8>(v.gamma);
++        std::fprintf(stderr, "[pcsx2gs] player graphics (quick menu): %s\n", describe(v).c_str());
++    }
+ }
+diff --git a/gs_pcsx2/bridge/gs_options_pcsx2.h b/gs_pcsx2/bridge/gs_options_pcsx2.h
+index ee249bc..a288660 100644
+--- a/gs_pcsx2/bridge/gs_options_pcsx2.h
++++ b/gs_pcsx2/bridge/gs_options_pcsx2.h
+@@ -12,4 +12,9 @@ namespace gs_options
+ {
+     void applyFromEnv(Pcsx2Config::GSOptions &config);
+     GSTexture *sharpenForDownload(GSTexture *current);
++
++    // Beta 2 quick menu: liveSet() is the hook the menu calls (render thread) with a settings.txt key and value;
++    // applyPendingLive() copies the result into GSConfig on the renderer's thread, at the top of readFrameAsync().
++    void liveSet(const char *key, const char *value);
++    void applyPendingLive();
+ }
+diff --git a/gs_pcsx2/bridge/pcsx2gs_bridge.cpp b/gs_pcsx2/bridge/pcsx2gs_bridge.cpp
+index 9255795..950ba3a 100644
+--- a/gs_pcsx2/bridge/pcsx2gs_bridge.cpp
++++ b/gs_pcsx2/bridge/pcsx2gs_bridge.cpp
+@@ -2,6 +2,11 @@
+ #include <cstdlib>
+ #include "pcsx2gs_bridge.h"
+ #include "gs_options_pcsx2.h"
++namespace quickmenu // ps2xRuntime src/lib/host/quickmenu_ui.h (not on this library's include path)
++{
++    using GraphicsHook = void (*)(const char *key, const char *value);
++    void setGraphicsHook(GraphicsHook hook);
++}
+ #include "Config.h"
+ #include "GS/GS.h"
+ #include "GS/GSPerfMon.h"
+@@ -110,6 +115,7 @@ namespace pcsx2gs
+                          config.UpscaleMultiplier, fix ? "on" : "off (PS2X_GS_GAMEFIX=0)");
+         }
+         gs_options::applyFromEnv(config); // Beta 2: the player's FXAA, sharpening and colours
++        quickmenu::setGraphicsHook(&gs_options::liveSet); // Beta 2: and changes from the quick menu
+         config.DisableShaderCache = options.cacheDir.empty();
+         EmuConfig.GS = config;
+         const auto openT0 = std::chrono::steady_clock::now();
+@@ -694,6 +700,7 @@ namespace pcsx2gs
+     {
+         if (!g_open || !g_gs_device)
+             return false;
++        gs_options::applyPendingLive(); // Beta 2 quick menu: graphics changes, on this (the renderer's) thread
+         // 1. Start copying this frame (same steps as PCSX2's screenshot: stretch into a colour target, then download).
+         if (GSTexture *const current = gs_options::sharpenForDownload(g_gs_device->GetCurrent()))
+         {
