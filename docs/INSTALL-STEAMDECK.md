@@ -1,4 +1,4 @@
-# Installing on a Steam Deck (Beta 1)
+# Installing on a Steam Deck (Beta 1.1)
 
 The game is built on your Deck from your own disc. Nothing from the game is in the download, and the launcher never downloads the game.
 
@@ -14,7 +14,7 @@ The game is built on your Deck from your own disc. Nothing from the game is in t
 ## Install
 
 1. Switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
-2. Download **budokai3-recomp-beta-1.tar.xz** from the [Releases page](https://github.com/xxDFWxx/Budokai-3-Recomp/releases).
+2. Download **budokai3-recomp-beta-1.1.tar.xz** from the [Releases page](https://github.com/xxDFWxx/Budokai-3-Recomp/releases).
    Use the file with that name, not "Source code".
 3. In Dolphin, right-click it > **Extract > Extract archive here**. You get a folder called `budokai3-recomp`.
    Keep it somewhere permanent, for example your home folder or `~/Games`.
