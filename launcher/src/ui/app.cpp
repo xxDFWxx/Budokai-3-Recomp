@@ -879,7 +879,8 @@ void App::draw_update_offer() {
     if (!rel_) { go(Screen::Start); return; }
     ui_.header("Update available: " + rel_->name, "You have " + b3::program_version());
     float y = 160;
-    y += ui_.text_wrapped(rel_->notes.empty() ? "No notes for this version." : rel_->notes, kMenuX, y, kMenuW, 24, col::text, 9) + 16;
+    const std::string notes = b3::notes_as_plain_text(rel_->notes, rel_->name);
+    y += ui_.text_wrapped(notes.empty() ? "No notes for this version." : notes, kMenuX, y, kMenuW, 24, col::text, 9) + 16;
     ui_.text_wrapped("Download size " + human_size(rel_->archive_size) +
                          ". Your saves are backed up first. Rebuilding afterwards takes a few minutes, or 60 to 90 minutes if the "
                          "game code changed.",

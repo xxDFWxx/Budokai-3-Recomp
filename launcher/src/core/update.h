@@ -76,6 +76,10 @@ private:
 
 // The first 64-hex-digit word in a .sha256 file ("<hash>  <name>").
 std::string checksum_from_text(const std::string& text);
+// Release notes are Markdown (GitHub shows them formatted); the launcher shows plain text. Drops heading marks, bold,
+// italics and code marks, turns [text](link) into text, keeps "- " bullets, drops a first heading that just repeats the
+// release name (the screen's title already says it), and collapses runs of blank lines.
+std::string notes_as_plain_text(const std::string& markdown, const std::string& release_name);
 // Archive entries must all sit in one top folder, with no absolute paths and no "..".
 bool archive_paths_safe(const std::vector<std::string>& entries, std::string* top);
 // Unpacks into a staging folder, checks it holds a launcher, install-engine.sh, setup.sh and VERSION, then replaces the program

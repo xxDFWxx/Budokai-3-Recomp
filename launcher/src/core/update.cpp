@@ -1,3 +1,5 @@
+#include <cstring>
+#include <sstream>
 #include "update.h"
 
 #include <cctype>
@@ -260,5 +262,46 @@ bool apply_update(const fs::path& archive, const fs::path& program_dir, std::str
     }
     if (is_inside(staging, data_dir())) fs::remove_all(staging, ec);
     return true;
+}
+std::string notes_as_plain_text(const std::string& markdown, const std::string& release_name) {
+    std::string out;
+    std::istringstream in(markdown);
+    std::string line;
+    bool first_content = true;
+    int blanks = 0;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string t = line;
+        // Headings: "## Title" -> "Title".
+        size_t h = 0;
+        while (h < t.size() && t[h] == '#') ++h;
+        const bool heading = h > 0 && h < t.size() && t[h] == ' ';
+        if (heading) t = t.substr(h + 1);
+        // [text](link) -> text
+        for (size_t open = t.find('['); open != std::string::npos; open = t.find('[', open + 1)) {
+            const size_t close = t.find("](", open);
+            if (close == std::string::npos) break;
+            const size_t end = t.find(')', close + 2);
+            if (end == std::string::npos) break;
+            t = t.substr(0, open) + t.substr(open + 1, close - open - 1) + t.substr(end + 1);
+        }
+        // Bold, italic-underscore pairs and code marks.
+        for (const char* mark : {"**", "__", "`"}) {
+            for (size_t p = t.find(mark); p != std::string::npos; p = t.find(mark, p)) t.erase(p, std::strlen(mark));
+        }
+        if (trim(t).empty()) {
+            if (!out.empty()) ++blanks;
+            continue;
+        }
+        if (first_content && heading && lower(trim(t)) == lower(trim(release_name))) {
+            first_content = false;
+            continue;
+        }
+        first_content = false;
+        if (!out.empty()) out += blanks ? "\n\n" : "\n";
+        blanks = 0;
+        out += t;
+    }
+    return out;
 }
 }  // namespace b3

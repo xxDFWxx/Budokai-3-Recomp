@@ -172,6 +172,25 @@ static void test_storage() {
     if (!keep.empty()) setenv("B3_WORK", keep.c_str(), 1);
 }
 
+static void test_notes_plain() {
+    const std::string md =
+        "## Beta 1.1\n\nA small update to Beta 1: a smoother opening movie.\n\n### What's new\n\n"
+        "- **The opening movie no longer stutters while it loads.** It is read ahead.\n"
+        "- **Steadier sound.** Set `PS2X_AUDIO_SYNC=classic %command%` for the old one.\r\n\n\n\n"
+        "New here? Follow the [install guide](https://example.invalid/guide); see [KNOWN-ISSUES.md](https://example.invalid/k).\n";
+    const std::string p = b3::notes_as_plain_text(md, "Beta 1.1");
+    CHECK(p.find("Beta 1.1") == std::string::npos);  // the repeated title is dropped
+    CHECK(p.rfind("A small update", 0) == 0);
+    CHECK(p.find("#") == std::string::npos && p.find("**") == std::string::npos && p.find("`") == std::string::npos);
+    CHECK(p.find("What's new\n\n- The opening movie no longer stutters while it loads. It is read ahead.\n- Steadier sound.") != std::string::npos);
+    CHECK(p.find("Set PS2X_AUDIO_SYNC=classic %command% for the old one.") != std::string::npos);
+    CHECK(p.find("Follow the install guide; see KNOWN-ISSUES.md.") != std::string::npos);
+    CHECK(p.find("\n\n\n") == std::string::npos && p.find('\r') == std::string::npos);
+    CHECK(b3::notes_as_plain_text("## Something else\ntext", "Beta 2") == "Something else\ntext");  // other headings stay
+    CHECK(b3::notes_as_plain_text("", "Beta 2").empty());
+    CHECK(b3::notes_as_plain_text("a [broken link( b", "x") == "a [broken link( b");
+}
+
 static void test_uninstall_moved_build() {
     // Uninstall removes a moved build folder (our own name only) and nothing else on that drive.
     const fs::path tmp = fs::temp_directory_path() / ("b3-uninst-" + std::to_string(getpid()));
@@ -517,6 +536,7 @@ int main() {
     test_config_beta2();
     test_storage();
     test_uninstall_moved_build();
+    test_notes_plain();
     test_engine();
     test_update();
     test_system();
