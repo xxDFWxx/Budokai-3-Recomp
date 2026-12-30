@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..ec7e174 100644
+index 1d95b1f..fb7779b 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -12,6 +12,8 @@ option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
@@ -11,11 +11,16 @@ index 1d95b1f..ec7e174 100644
  option(PS2X_ENABLE_IOP_RPC_TRACE "Log unhandled IOP/SIF RPC trace suggestions" ON)
  option(PS2X_STRICT_RETURN_DIAGNOSTICS "Route generated JR $ra returns through runtime branch diagnostics" OFF)
  option(PS2X_SHOW_WINDOWS_CONSOLE "Show a console window for ps2EntryRunner on Windows release builds" ON)
-@@ -381,9 +383,11 @@ add_library(ps2_runtime STATIC
+@@ -381,9 +383,16 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_audio.cpp
      src/lib/ps2_audio_vag.cpp
      src/lib/ps2_audio_stream.cpp
 +    src/lib/player_settings.cpp
++    src/lib/host/rumble.cpp
++    src/lib/host/host_rumble.cpp
++    src/lib/host/quickmenu_combo.cpp
++    src/lib/host/quickmenu_panel.cpp
++    src/lib/host/quickmenu_ui.cpp
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -23,7 +28,7 @@ index 1d95b1f..ec7e174 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
-@@ -393,10 +397,17 @@ add_library(ps2_runtime STATIC
+@@ -393,10 +402,17 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_runtime.cpp
      src/lib/ps2_vif1_interpreter.cpp
      src/lib/vu/ps2_vu1_core.cpp
@@ -41,7 +46,7 @@ index 1d95b1f..ec7e174 100644
  
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
-@@ -407,8 +418,10 @@ endif()
+@@ -407,8 +423,10 @@ endif()
  if(PS2X_ENABLE_AGRESSIVE_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          AGRESSIVE_LOGS=1
@@ -53,7 +58,7 @@ index 1d95b1f..ec7e174 100644
  endif()
  
  if(PS2X_ENABLE_IOP_RPC_TRACE)
-@@ -431,6 +444,19 @@ target_compile_definitions(ps2_runtime PRIVATE
+@@ -431,6 +449,19 @@ target_compile_definitions(ps2_runtime PRIVATE
      PS2X_HAS_FFMPEG=$<BOOL:${PS2X_ENABLE_FFMPEG}>
  )
  
@@ -73,7 +78,7 @@ index 1d95b1f..ec7e174 100644
  file(GLOB_RECURSE KERNEL_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel/*.cpp"
  )
-@@ -439,6 +465,12 @@ target_sources(ps2_runtime PRIVATE
+@@ -439,6 +470,12 @@ target_sources(ps2_runtime PRIVATE
      ${KERNEL_SRC_FILES}
  )
  
@@ -86,7 +91,7 @@ index 1d95b1f..ec7e174 100644
  file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/*.cpp"
  )
-@@ -446,6 +478,28 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
+@@ -446,6 +483,28 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
  set(RUNNER_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/main.cpp")
  set(ROOT_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
  
@@ -115,6 +120,21 @@ index 1d95b1f..ec7e174 100644
  if(EXISTS "${RUNNER_MAIN_CPP}")
      list(APPEND RUNNER_SRC_FILES "${RUNNER_MAIN_CPP}")
  elseif(EXISTS "${ROOT_MAIN_CPP}")
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 06d1dc1..af7d83f 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -392,6 +392,10 @@ public:
+ 
+     void requestStop();
+     bool isStopRequested() const;
++    // Beta 2 quick menu: pauses the game (EE, and with it the IOP and sound production), the sound output and the
++    // vibration, and gives the game no pad input until resumed. Any thread.
++    void setGamePaused(bool paused);
++    bool isGamePaused() const;
+ 
+     EeScheduler &eeScheduler();
+     const EeScheduler &eeScheduler() const;
 diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
 index 43c1f73..1ba5965 100644
 --- a/ps2xRuntime/include/ps2_runtime_macros.h
@@ -252,6 +272,39 @@ index 43c1f73..1ba5965 100644
  #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
  #define FPU_C_F_S(a, b) (0)
  #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index cfacd16..c33e094 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -281,6 +281,11 @@ public:
+     void reset(uint8_t *rdram, const R5900Context &mainContext);
+     void run();
+     void requestStop();
++    // Beta 2 quick menu: hold the game at its next checkpoint (any thread). Timed events (vblanks, alarms) move by the
++    // time spent paused, so nothing fires in a burst on resume. isPaused() is true once the executor has stopped.
++    void requestPause(bool pause);
++    [[nodiscard]] bool isPaused() const noexcept { return m_paused.load(std::memory_order_acquire); }
++    [[nodiscard]] bool isPauseRequested() const noexcept { return m_pauseRequested.load(std::memory_order_acquire); }
+     void postEvent(EeEvent event);
+     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
+     // Advances EE time and runs the IOP up to it immediately.
+@@ -390,6 +395,7 @@ private:
+     void requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe);
+     void applyPendingPreemption();
+     void processPendingEvents();
++    void waitWhilePaused();
+     void processDueDeadlines();
+     void processEvent(const EeEvent &event);
+     void finishEventWaiters(EeEventFlag &flag, bool interruptSafe);
+@@ -440,6 +446,8 @@ private:
+     std::atomic<bool> m_guestExecuting{false};
+     std::atomic<bool> m_stopRequested{false};
+     std::atomic<bool> m_checkpointPending{false};
++    std::atomic<bool> m_pauseRequested{false};
++    std::atomic<bool> m_paused{false};
+     uint32_t m_debugPublishCountdown = 0u;
+ 
+     mutable std::mutex m_eventMutex;
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
 index 67c8184..79f3d56 100644
 --- a/ps2xRuntime/include/runtime/ps2_vu1.h
@@ -270,7 +323,7 @@ index 67c8184..79f3d56 100644
      enum class Unit : uint8_t
      {
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..8bec784 100644
+index bb22474..f82307e 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -1,14 +1,262 @@
@@ -567,7 +620,15 @@ index bb22474..8bec784 100644
      constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
      constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
  
-@@ -187,6 +448,8 @@ void EeScheduler::run()
+@@ -162,6 +423,7 @@ void EeScheduler::run()
+     while (!m_stopRequested.load(std::memory_order_acquire))
+     {
+         processPendingEvents();
++        waitWhilePaused(); // Beta 2 quick menu
+         if (m_stopRequested.load(std::memory_order_acquire))
+         {
+             break;
+@@ -187,6 +449,8 @@ void EeScheduler::run()
                  GuestThread *owner = &acquireInvocationThread();
                  GuestInvocation invocation = std::move(m_pendingInvocations.front());
                  m_pendingInvocations.pop_front();
@@ -576,7 +637,7 @@ index bb22474..8bec784 100644
                  owner->status = EeThreadStatus::Running;
                  m_currentThreadId = owner->id;
                  renewTimeSlice();
-@@ -236,6 +499,7 @@ void EeScheduler::run()
+@@ -236,6 +500,7 @@ void EeScheduler::run()
              {
                  GuestInvocation completed = std::move(running->invocations.back());
                  running->invocations.pop_back();
@@ -584,7 +645,7 @@ index bb22474..8bec784 100644
                  if (completed.onComplete)
                  {
                      try
-@@ -261,10 +525,26 @@ void EeScheduler::run()
+@@ -261,10 +526,26 @@ void EeScheduler::run()
              continue;
          }
  
@@ -612,7 +673,7 @@ index bb22474..8bec784 100644
              if (getRegU32(&invocation.context, 29) == 0u)
              {
                  SET_GPR_U32(&invocation.context, 29, invocationStackTop());
-@@ -293,9 +573,12 @@ void EeScheduler::run()
+@@ -293,9 +574,12 @@ void EeScheduler::run()
              continue;
          }
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
@@ -625,7 +686,7 @@ index bb22474..8bec784 100644
              continue;
          }
  
-@@ -320,9 +603,19 @@ void EeScheduler::run()
+@@ -320,9 +604,19 @@ void EeScheduler::run()
              throw;
          }
  
@@ -645,7 +706,52 @@ index bb22474..8bec784 100644
              GuestThread *preempted = currentThread();
              assert(preempted != nullptr);
              enqueueReady(*preempted, !m_timeSliceExpired);
-@@ -375,6 +668,14 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -345,6 +639,44 @@ void EeScheduler::requestStop()
+     m_eventCv.notify_all();
+ }
+ 
++void EeScheduler::requestPause(bool pause)
++{
++    {
++        std::lock_guard lock(m_eventMutex);
++        m_pauseRequested.store(pause, std::memory_order_release);
++        m_checkpointPending.store(true, std::memory_order_release);
++    }
++    m_eventCv.notify_all();
++}
++
++// Executor only, at the top of run()'s loop: no guest code is mid-dispatch here, so holding is safe.
++void EeScheduler::waitWhilePaused()
++{
++    if (!m_pauseRequested.load(std::memory_order_acquire))
++        return;
++    assertExecutor();
++    static const bool s_log = std::getenv("PS2X_PAUSE_LOG") != nullptr;
++    const auto started = std::chrono::steady_clock::now();
++    m_paused.store(true, std::memory_order_release);
++    if (s_log)
++        std::cerr << "[pause] game paused at ee cycle " << m_eeCycle << std::endl;
++    std::unique_lock lock(m_eventMutex);
++    m_eventCv.wait(lock, [this]()
++                   { return !m_pauseRequested.load(std::memory_order_acquire) ||
++                            m_stopRequested.load(std::memory_order_acquire); });
++    // Keep timed events' spacing: alarms and the next vblank move by the time spent paused.
++    const auto shift = std::chrono::steady_clock::now() - started;
++    for (ScheduledEvent &item : m_deadlines)
++        item.hostDeadline += shift;
++    updateNextDeadline();
++    m_checkpointPending.store(true, std::memory_order_release); // re-evaluate everything once
++    lock.unlock();
++    m_paused.store(false, std::memory_order_release);
++    if (s_log)
++        std::cerr << "[pause] resumed after "
++                  << std::chrono::duration_cast<std::chrono::milliseconds>(shift).count() << " ms" << std::endl;
++}
++
+ void EeScheduler::postEvent(EeEvent event)
+ {
+     if (event.type == EeEventType::Stop)
+@@ -375,6 +707,14 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
          return true;
      }
  
@@ -660,7 +766,7 @@ index bb22474..8bec784 100644
      const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
      if (nextEventCycle != 0u && m_eeCycle >= nextEventCycle)
      {
-@@ -388,6 +689,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -388,6 +728,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
      }
  
      const GuestThread *running = currentThread();
@@ -673,7 +779,7 @@ index bb22474..8bec784 100644
      if (running != nullptr && hasReadyAtOrAbovePriority(running->currentPriority))
      {
          m_rescheduleRequested = true;
-@@ -451,7 +758,9 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -451,7 +797,9 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -684,7 +790,7 @@ index bb22474..8bec784 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -730,7 +1039,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -730,7 +1078,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -693,7 +799,7 @@ index bb22474..8bec784 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -1269,6 +1578,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1269,6 +1617,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
      if (cause < 32u)
      {
          uint32_t &mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
@@ -705,7 +811,7 @@ index bb22474..8bec784 100644
          if (enabled)
          {
              mask |= 1u << cause;
-@@ -1277,6 +1591,16 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1277,6 +1630,16 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
          {
              mask &= ~(1u << cause);
          }
@@ -722,7 +828,7 @@ index bb22474..8bec784 100644
      }
      return KE_OK;
  }
-@@ -1287,6 +1611,20 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1287,6 +1650,20 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
      const uint32_t mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
      if (cause < 32u && (mask & (1u << cause)) == 0u)
      {
@@ -743,7 +849,7 @@ index bb22474..8bec784 100644
          return;
      }
      const auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
-@@ -1313,7 +1651,17 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1313,7 +1690,17 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
          SET_GPR_U32(&invocation.context, 29, 0u);
          SET_GPR_U32(&invocation.context, 31, 0u);
          queueInvocation(std::move(invocation));
@@ -761,7 +867,7 @@ index bb22474..8bec784 100644
  }
  
  void EeScheduler::setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress)
-@@ -1357,9 +1705,175 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
+@@ -1357,9 +1744,175 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
          std::move(completion)});
  }
  
@@ -937,7 +1043,7 @@ index bb22474..8bec784 100644
      std::vector<int> completed;
      for (const auto &[id, candidate] : m_threads)
      {
-@@ -1763,6 +2277,9 @@ void EeScheduler::applyPendingPreemption()
+@@ -1763,6 +2316,9 @@ void EeScheduler::applyPendingPreemption()
          m_timeSliceExpired = false;
          return;
      }
@@ -947,7 +1053,7 @@ index bb22474..8bec784 100644
      GuestThread *self = currentThread();
      assert(self != nullptr);
      enqueueReady(*self, !m_timeSliceExpired);
-@@ -1784,14 +2301,33 @@ void EeScheduler::processPendingEvents()
+@@ -1784,21 +2340,42 @@ void EeScheduler::processPendingEvents()
              dispatchIrq(false, 9u + timer);
          }
      }
@@ -961,7 +1067,8 @@ index bb22474..8bec784 100644
 +        {
 +            const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
 +            m_checkpointPending.store((nextEventCycle != 0u && m_eeCycle >= nextEventCycle) ||
-+                                          m_stopRequested.load(std::memory_order_acquire),
++                                          m_stopRequested.load(std::memory_order_acquire) ||
++                                          m_pauseRequested.load(std::memory_order_acquire),
 +                                      std::memory_order_release);
 +        }
      }
@@ -985,7 +1092,16 @@ index bb22474..8bec784 100644
      }
  
      {
-@@ -1806,6 +2342,11 @@ void EeScheduler::processPendingEvents()
+         std::lock_guard lock(m_eventMutex);
+         const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
+         const bool cycleEventDue = nextEventCycle != 0u && m_eeCycle >= nextEventCycle;
+-        const bool pendingWork = !m_events.empty() || cycleEventDue || m_stopRequested.load(std::memory_order_acquire);
++        const bool pendingWork = !m_events.empty() || cycleEventDue || m_stopRequested.load(std::memory_order_acquire) ||
++                                 m_pauseRequested.load(std::memory_order_acquire);
+         m_checkpointPending.store(pendingWork, std::memory_order_release);
+     }
+     applyPendingPreemption();
+@@ -1806,6 +2383,11 @@ void EeScheduler::processPendingEvents()
  
  void EeScheduler::processDueDeadlines()
  {
@@ -997,7 +1113,20 @@ index bb22474..8bec784 100644
      for (;;)
      {
          std::vector<ScheduledEvent> due;
-@@ -1904,7 +2445,43 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1833,8 +2415,10 @@ void EeScheduler::processDueDeadlines()
+             {
+                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                                      { return !m_events.empty() ||
+-                                              m_stopRequested.load(std::memory_order_acquire); });
+-                if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
++                                              m_stopRequested.load(std::memory_order_acquire) ||
++                                              m_pauseRequested.load(std::memory_order_acquire); });
++                if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
++                    m_pauseRequested.load(std::memory_order_acquire))
+                 {
+                     updateNextDeadline();
+                     return;
+@@ -1904,7 +2488,43 @@ void EeScheduler::processEvent(const EeEvent &event)
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -1041,7 +1170,7 @@ index bb22474..8bec784 100644
          m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
          if ((m_vsyncTick & 1u) != 0u)
          {
-@@ -1914,6 +2491,7 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1914,6 +2534,7 @@ void EeScheduler::processEvent(const EeEvent &event)
          {
              m_runtime.memory().gs().csr.fetch_and(~0x2000ull, std::memory_order_acq_rel);
          }
@@ -1049,7 +1178,7 @@ index bb22474..8bec784 100644
          writeGuestU32(m_vsyncFlagAddress, 1u);
          if (m_vsyncTickAddress != 0u)
          {
-@@ -2033,6 +2611,59 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
+@@ -2033,8 +2654,62 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
  
  void EeScheduler::waitForEvent()
  {
@@ -1107,8 +1236,32 @@ index bb22474..8bec784 100644
 +    }
 +
      std::unique_lock lock(m_eventMutex);
-     if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+-    if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
++    if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
++        m_pauseRequested.load(std::memory_order_acquire))
      {
+         return;
+     }
+@@ -2043,7 +2718,8 @@ void EeScheduler::waitForEvent()
+     if (m_deadlines.empty() && !hasTimerDeadline)
+     {
+         m_eventCv.wait(lock, [this]()
+-                       { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire); });
++                       { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
++                                m_pauseRequested.load(std::memory_order_acquire); });
+         return;
+     }
+ 
+@@ -2075,7 +2751,8 @@ void EeScheduler::waitForEvent()
+ 
+     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
+                                                { return !m_events.empty() ||
+-                                                        m_stopRequested.load(std::memory_order_acquire); });
++                                                        m_stopRequested.load(std::memory_order_acquire) ||
++                                                        m_pauseRequested.load(std::memory_order_acquire); });
+     if (!signaled)
+     {
+         const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
 index f6f3e41..11fd3ec 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
@@ -1641,17 +1794,18 @@ index 44eaef4..0c2f373 100644
 +}
 +PS2_REGISTER_GAME_OVERRIDE("Budokai 3 movies", "SLUS_209.98", 0u, 0u, budokai3MpegSwitch)
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-index b9551a3..a13c281 100644
+index b9551a3..f439aeb 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  #include "Common.h"
  #include "Pad.h"
++#include "../../host/host_rumble.h"
 +namespace ps2_stackwatch { void check(uint32_t addr, uint32_t size, const char *what); }
  
  namespace ps2_stubs
  {
-@@ -326,8 +327,11 @@ namespace ps2_stubs
+@@ -326,8 +328,11 @@ namespace ps2_stubs
                      state.ly = backendData[7];
                      usedBackend = true;
                  }
@@ -1664,7 +1818,7 @@ index b9551a3..a13c281 100644
                      applyGamepadState(state);
                      applyKeyboardState(state, portState.analogMode);
                  }
-@@ -637,6 +641,7 @@ namespace ps2_stubs
+@@ -637,6 +642,7 @@ namespace ps2_stubs
          if (dmaStr)
          {
              ps2TraceGuestRangeWrite(rdram, dmaAddr, 32u, "scePadPortOpen", ctx);
@@ -1672,7 +1826,7 @@ index b9551a3..a13c281 100644
              std::memset(dmaStr, 0, 32);
          }
          setReturnS32(ctx, 1);
-@@ -655,11 +660,35 @@ namespace ps2_stubs
+@@ -655,11 +661,37 @@ namespace ps2_stubs
          }
  
          ps2TraceGuestRangeWrite(rdram, dataAddr, 32u, "scePadRead", ctx);
@@ -1695,6 +1849,8 @@ index b9551a3..a13c281 100644
              return;
          }
 +        ++s_readCount[traceIdx];
++        if (port == 0)
++            host_rumble::heartbeat(); // Beta 2: vibration stops if the game stops reading the pad
 +        if (s_padTrace)
 +        {
 +            const uint32_t key = (static_cast<uint32_t>(data[1]) << 16) | (static_cast<uint32_t>(data[2]) << 8) | data[3];
@@ -1708,7 +1864,44 @@ index b9551a3..a13c281 100644
  
          PS2_IF_AGRESSIVE_LOGS({
              if (g_padReadLogCount < 48)
-@@ -944,6 +973,7 @@ namespace ps2_stubs
+@@ -703,17 +735,34 @@ namespace ps2_stubs
+         setReturnS32(ctx, 0);
+     }
+ 
++    namespace
++    {
++        // scePadSetActAlign / scePadSetActDirect take (port, slot, const u_char data[6]).
++        bool readActBytes(uint8_t *rdram, R5900Context *ctx, host_rumble::ActBytes &out)
++        {
++            const uint8_t *src = getMemPtr(rdram, getRegU32(ctx, 6));
++            if (!src)
++                return false;
++            std::memcpy(out.b, src, sizeof out.b);
++            return true;
++        }
++    }
++
+     void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)rdram;
+         (void)runtime;
++        host_rumble::ActBytes align;
++        if (readActBytes(rdram, ctx, align))
++            host_rumble::setAlign(static_cast<int>(getRegU32(ctx, 4)), align); // Beta 2: vibration
+         setReturnS32(ctx, 1);
+     }
+ 
+     void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)rdram;
+         (void)runtime;
++        host_rumble::ActBytes data;
++        if (readActBytes(rdram, ctx, data))
++            host_rumble::setDirect(static_cast<int>(getRegU32(ctx, 4)), data); // Beta 2: vibration
+         setReturnS32(ctx, 1);
+     }
+ 
+@@ -944,6 +993,7 @@ namespace ps2_stubs
              return;
          }
          ps2TraceGuestRangeWrite(rdram, dataAddr, kPad2ReadSize, "scePad2Read", ctx);
@@ -3018,12 +3211,1346 @@ index c0507c7..2acd51d 100644
      m_queue.clear();
  }
  
+diff --git a/ps2xRuntime/src/lib/host/host_rumble.cpp b/ps2xRuntime/src/lib/host/host_rumble.cpp
+new file mode 100644
+index 0000000..d707544
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/host_rumble.cpp
+@@ -0,0 +1,225 @@
++// Beta 2: controller vibration (see host_rumble.h).
++#include "host_rumble.h"
++
++#include "rumble.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++#if __has_include("raylib.h")
++#include "raylib.h"
++#define HOST_RUMBLE_HAS_RAYLIB 1
++#endif
++
++namespace host_rumble
++{
++    namespace
++    {
++        std::mutex g_mutex;
++        ActBytes g_align[2] = {{{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}, {{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}};
++        Motor g_game{};
++        std::atomic<int64_t> g_lastHeartbeatMs{0};
++        std::atomic<bool> g_paused{false};
++
++        int64_t nowMs()
++        {
++            using namespace std::chrono;
++            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
++        }
++
++        // From settings.txt / the launch option at start; the quick menu can change them (setSettings).
++        std::atomic<int> g_on{-1};       // -1 = not read yet
++        std::atomic<int> g_strength{-1}; // percent
++
++        bool settingOn()
++        {
++            if (g_on.load(std::memory_order_relaxed) < 0)
++            {
++                const char *v = std::getenv("PS2X_RUMBLE");
++                int expected = -1;
++                g_on.compare_exchange_strong(expected, (v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0)) ? 0 : 1);
++            }
++            return g_on.load(std::memory_order_relaxed) == 1;
++        }
++
++        float settingStrength()
++        {
++            if (g_strength.load(std::memory_order_relaxed) < 0)
++            {
++                const char *v = std::getenv("PS2X_RUMBLE_STRENGTH");
++                int n = (v && *v) ? std::atoi(v) : 100;
++                n = n < 0 ? 0 : n > 100 ? 100 : n;
++                int expected = -1;
++                g_strength.compare_exchange_strong(expected, n);
++            }
++            return g_strength.load(std::memory_order_relaxed) / 100.0f;
++        }
++
++        bool trace()
++        {
++            static const bool t = std::getenv("PS2X_RUMBLE_TRACE") != nullptr;
++            return t;
++        }
++
++        // Render-thread state.
++        b3rumble::Rumble g_dev;
++        int64_t g_nextTryMs = 0;
++        bool g_reportedNone = false;
++        Motor g_sent{};
++        bool g_sentAny = false;
++    }
++
++    Motor decode(const ActBytes &align, const ActBytes &data)
++    {
++        Motor m;
++        bool any = false;
++        for (int i = 0; i < 6; ++i)
++        {
++            if (align.b[i] == 0)
++            {
++                m.smallOn = data.b[i] ? 1 : 0;
++                any = true;
++            }
++            else if (align.b[i] == 1)
++            {
++                m.large = data.b[i];
++                any = true;
++            }
++        }
++        if (!any)
++        {
++            m.smallOn = data.b[0] ? 1 : 0;
++            m.large = data.b[1];
++        }
++        return m;
++    }
++
++    Motor wanted(Motor game, bool enabled, bool paused, int64_t msSinceHeartbeat)
++    {
++        if (!enabled || paused || msSinceHeartbeat > kStaleMs)
++            return Motor{};
++        return game;
++    }
++
++    void setAlign(int port, const ActBytes &align)
++    {
++        if (port < 0 || port > 1)
++            return;
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_align[port] = align;
++    }
++
++    void setDirect(int port, const ActBytes &data)
++    {
++        if (port != 0)
++            return;
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_game = decode(g_align[0], data);
++        g_lastHeartbeatMs.store(nowMs(), std::memory_order_relaxed);
++    }
++
++    void heartbeat() { g_lastHeartbeatMs.store(nowMs(), std::memory_order_relaxed); }
++
++    void setPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
++
++    void setSettings(bool on, int strength)
++    {
++        g_on.store(on ? 1 : 0, std::memory_order_relaxed);
++        g_strength.store(strength < 0 ? 0 : strength > 100 ? 100 : strength, std::memory_order_relaxed);
++        g_sentAny = false; // send the new strength at the next pump
++    }
++
++    void pump()
++    {
++        if (!settingOn())
++        {
++            if (g_dev.is_open() && g_sentAny && (g_sent.smallOn || g_sent.large))
++            {
++                g_dev.stop(); // switched off in the quick menu mid-buzz
++                g_sent = Motor{};
++            }
++            return;
++        }
++        const int64_t now = nowMs();
++        Motor game;
++        {
++            std::lock_guard<std::mutex> lock(g_mutex);
++            game = g_game;
++        }
++        const Motor want = wanted(game, true, g_paused.load(std::memory_order_relaxed),
++                                  now - g_lastHeartbeatMs.load(std::memory_order_relaxed));
++        const bool wantsBuzz = want.smallOn || want.large;
++
++        // Open a device the first time the game actually vibrates (so a game that never rumbles never touches
++        // /dev/input), then retry every 5 s if none was found (a controller may be plugged in later).
++        if (!g_dev.is_open())
++        {
++            if (!wantsBuzz || now < g_nextTryMs)
++                return;
++            g_nextTryMs = now + 5000;
++            std::string path;
++            std::string name;
++            if (const char *forced = std::getenv("PS2X_RUMBLE_DEV"))
++            {
++                path = forced;
++                name = forced;
++            }
++            else
++            {
++                const auto devs = b3rumble::list_rumble_devices();
++                std::string prefer;
++#ifdef HOST_RUMBLE_HAS_RAYLIB
++                if (IsGamepadAvailable(0))
++                    prefer = GetGamepadName(0);
++#endif
++                const int i = b3rumble::pick_device(devs, prefer);
++                if (i >= 0)
++                {
++                    path = devs[static_cast<size_t>(i)].path;
++                    name = devs[static_cast<size_t>(i)].name;
++                }
++            }
++            if (path.empty() || !g_dev.open(path))
++            {
++                if (!g_reportedNone)
++                {
++                    std::fprintf(stderr, "[rumble] no controller that can vibrate was found (or no permission); "
++                                         "the game runs normally without it\n");
++                    g_reportedNone = true;
++                }
++                return;
++            }
++            std::fprintf(stderr, "[rumble] using %s (%s), strength %d%%\n", name.c_str(), path.c_str(),
++                         static_cast<int>(settingStrength() * 100.0f + 0.5f));
++            g_sentAny = false;
++        }
++
++        if (!g_sentAny || want.smallOn != g_sent.smallOn || want.large != g_sent.large)
++        {
++            if (trace())
++                std::fprintf(stderr, "[rumble] small=%u large=%u\n", want.smallOn, want.large);
++            if (!g_dev.set(b3rumble::from_dualshock2(want.smallOn, want.large, settingStrength())))
++            {
++                // The controller went away (unplugged, Steam restarted its virtual pad): drop it and look again later.
++                std::fprintf(stderr, "[rumble] lost the controller; will look again\n");
++                g_dev.close();
++                g_nextTryMs = now + 2000;
++                g_reportedNone = false;
++                return;
++            }
++            g_sent = want;
++            g_sentAny = true;
++        }
++        else
++        {
++            g_dev.tick();
++        }
++    }
++
++    void shutdown() { g_dev.close(); }
++}
+diff --git a/ps2xRuntime/src/lib/host/host_rumble.h b/ps2xRuntime/src/lib/host/host_rumble.h
+new file mode 100644
+index 0000000..905315c
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/host_rumble.h
+@@ -0,0 +1,50 @@
++// Beta 2: controller vibration for the game (libpad "act align" / "act direct" -> Linux force feedback).
++//
++// The game's pad calls run on the guest thread; the device is opened and driven from the render thread, once a frame,
++// so nothing here blocks the game. Player 1 (port 0) only, like the rest of the host input.
++//
++// Settings (settings.txt / launcher): rumble = on | off (PS2X_RUMBLE), rumble_strength = 0-100 (PS2X_RUMBLE_STRENGTH).
++// Test only: PS2X_RUMBLE_DEV=/dev/input/eventN uses that device; PS2X_RUMBLE_TRACE=1 logs every motor change.
++#pragma once
++#include <cstdint>
++
++namespace host_rumble
++{
++    // The DualShock 2's six actuator bytes as libpad receives them.
++    struct ActBytes
++    {
++        uint8_t b[6] = {0, 0, 0, 0, 0, 0};
++    };
++
++    // scePadSetActAlign: align.b[i] says which actuator byte i of the act-direct data drives (0 = small motor,
++    // 1 = large motor, 0xFF = unused). Real libpad keeps it per port; so do we.
++    void setAlign(int port, const ActBytes &align);
++    // scePadSetActDirect: the game's motor bytes. Port 0 only; other ports are ignored.
++    void setDirect(int port, const ActBytes &data);
++    // Called from scePadRead: the game is still reading the pad. If the game stops reading (freeze, long load, quit),
++    // vibration stops after kStaleMs instead of buzzing on.
++    void heartbeat();
++    // The quick menu: true stops vibration and holds it off until false.
++    void setPaused(bool paused);
++
++    // Beta 2 quick menu: change the vibration settings while playing (strength 0..100).
++    void setSettings(bool on, int strength);
++
++    // Render thread, once a frame (after EndDrawing).
++    void pump();
++    // On exit: stop and release the device.
++    void shutdown();
++
++    // ---- pure helpers (unit tested) ----
++    struct Motor
++    {
++        uint8_t smallOn = 0; // 0 or 1
++        uint8_t large = 0;   // 0-255
++    };
++    // Picks the small and large motor values out of act-direct data using the align table. No align set yet (all
++    // 0xFF) means libpad's usual order: byte 0 small, byte 1 large.
++    Motor decode(const ActBytes &align, const ActBytes &data);
++    constexpr int64_t kStaleMs = 500;
++    // What the motors should do now.
++    Motor wanted(Motor game, bool enabled, bool paused, int64_t msSinceHeartbeat);
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_combo.cpp b/ps2xRuntime/src/lib/host/quickmenu_combo.cpp
+new file mode 100644
+index 0000000..ce711de
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_combo.cpp
+@@ -0,0 +1,57 @@
++#include "quickmenu_combo.h"
++
++#include <algorithm>
++
++namespace b3qm {
++ComboOutput QuickMenuCombo::update(uint16_t raw, int64_t now) {
++    ComboOutput out;
++    const uint16_t pressed = raw & ~prev_;  // newly down this frame
++    prev_ = raw;
++    if (!cfg_.enabled) { st_ = State::Idle; out.game = raw; return out; }
++    const uint16_t others = raw & ~kSelect;
++    switch (st_) {
++        case State::Idle:
++            if (pressed & kSelect) {
++                if (raw & kStart) { out.open_panel = true; st_ = State::WaitRelease; return out; }
++                if (others) { st_ = State::PassThrough; out.game = raw; return out; }  // part of a chord: the game's
++                st_ = State::SelectPending;
++                t0_ = now;
++                out.game = others;  // Select held back for now
++                return out;
++            }
++            out.game = raw;
++            return out;
++        case State::SelectPending:
++            if (!(raw & kSelect)) {  // released before the hold time: a tap, so the game gets it now
++                st_ = State::ForwardTap;
++                pressed_for_ = now - t0_;
++                t0_ = now;
++                out.game = raw | kSelect;
++                return out;
++            }
++            if (raw & kStart) { out.open_panel = true; st_ = State::WaitRelease; return out; }
++            if (pressed & ~kSelect) { st_ = State::PassThrough; out.game = raw; return out; }  // chord after all
++            if (now - t0_ >= cfg_.hold_ms) { out.open_panel = true; st_ = State::WaitRelease; return out; }
++            out.game = others;
++            return out;
++        case State::ForwardTap:
++            if (now - t0_ >= std::max<int64_t>(cfg_.tap_ms, pressed_for_)) {
++                st_ = State::Idle;
++                return update(raw, now);  // handle this frame's buttons normally (prev_ already updated)
++            }
++            out.game = raw | kSelect;
++            return out;
++        case State::PassThrough:
++            if (!(raw & kSelect)) st_ = State::Idle;
++            out.game = raw;
++            return out;
++        case State::WaitRelease:
++            if (raw == 0) st_ = State::Idle;
++            return out;  // nothing reaches the game
++    }
++    out.game = raw;
++    return out;
++}
++
++void QuickMenuCombo::panel_closed() { st_ = State::WaitRelease; }
++}  // namespace b3qm
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_combo.h b/ps2xRuntime/src/lib/host/quickmenu_combo.h
+new file mode 100644
+index 0000000..9cfe8ff
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_combo.h
+@@ -0,0 +1,46 @@
++// Beta 2 prep: the button logic for the in-game quick menu (settings panel).
++// Decided 2026-12-24: hold Select (about 0.5 s) or press Select+Start to open the panel, while a quick tap of Select
++// still reaches the game (its "SELECT : Help"). Pure logic, no window or game code: feed it the pad's buttons each
++// frame and send the game what it returns.
++#pragma once
++#include <cstdint>
++
++namespace b3qm {
++// PS2 pad bits (libpad order, pressed = 1).
++enum : uint16_t {
++    kSelect = 1u << 0, kL3 = 1u << 1, kR3 = 1u << 2, kStart = 1u << 3,
++    kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
++    kL2 = 1u << 8, kR2 = 1u << 9, kL1 = 1u << 10, kR1 = 1u << 11,
++    kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15,
++};
++
++struct ComboConfig {
++    int hold_ms = 500;      // hold Select this long to open the panel
++    int tap_ms = 100;       // a released quick tap reaches the game as a press this long
++    bool enabled = true;    // off: every button goes straight to the game
++};
++
++struct ComboOutput {
++    uint16_t game = 0;        // buttons the game should see this frame
++    bool open_panel = false;  // true on the one frame the panel should open
++};
++
++class QuickMenuCombo {
++public:
++    explicit QuickMenuCombo(ComboConfig c = {}) : cfg_(c) {}
++    // raw = the pad's buttons now; now_ms = a steady clock in milliseconds.
++    ComboOutput update(uint16_t raw, int64_t now_ms);
++    // Call when the panel closes: the game sees no buttons until every button is let go, so the press that closed
++    // the panel (B, Select) doesn't also reach the game.
++    void panel_closed();
++    void set_config(ComboConfig c) { cfg_ = c; }
++
++private:
++    enum class State { Idle, SelectPending, ForwardTap, PassThrough, WaitRelease };
++    ComboConfig cfg_;
++    State st_ = State::Idle;
++    int64_t t0_ = 0;          // when Select went down (pending) or the tap started (forwarding)
++    int64_t pressed_for_ = 0; // how long the tapped Select was held, so the game gets at least that
++    uint16_t prev_ = 0;
++};
++}  // namespace b3qm
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.cpp b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
+new file mode 100644
+index 0000000..7f7a47c
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
+@@ -0,0 +1,245 @@
++// Beta 2: the in-game quick menu panel (model). See quickmenu_panel.h.
++#include "quickmenu_panel.h"
++
++#include <algorithm>
++#include <cstdlib>
++
++namespace b3qm
++{
++    namespace
++    {
++        constexpr int64_t kRepeatDelayMs = 400;
++        constexpr int64_t kRepeatEveryMs = 110;
++
++        std::string trim(const std::string &s)
++        {
++            const auto b = s.find_first_not_of(" \t\r");
++            if (b == std::string::npos)
++                return "";
++            return s.substr(b, s.find_last_not_of(" \t\r") - b + 1);
++        }
++
++        std::string lower(std::string s)
++        {
++            for (char &c : s)
++                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++            return s;
++        }
++    }
++
++    const std::vector<Row> &rows()
++    {
++        static const std::vector<Row> r = {
++            {"resume", "Back to the game", "", RowKind::Action, Applies::Action, {}, 0, 0, 0, ""},
++            {"volume", "Volume", "The game's sound", RowKind::Range, Applies::Now, {}, 0, 100, 10, "100"},
++            {"rumble", "Vibration", "Controller vibration", RowKind::Choice, Applies::Now,
++             {{"on", "On"}, {"off", "Off"}}, 0, 0, 0, "on"},
++            {"rumble_strength", "Vibration strength", "How strong, when vibration is on", RowKind::Range, Applies::Now, {},
++             0, 100, 10, "100"},
++            {"sharpen", "Sharpening", "Crisper edges. Off is the original look", RowKind::Choice, Applies::Now,
++             {{"off", "Off"}, {"on", "On"}}, 0, 0, 0, "off"},
++            {"sharpen_strength", "Sharpening strength", "How strong, when sharpening is on", RowKind::Range,
++             Applies::Now, {}, 0, 100, 5, "50"},
++            {"fxaa", "Smooth edges (FXAA)", "Softens jagged edges a little", RowKind::Choice, Applies::Now,
++             {{"off", "Off"}, {"on", "On"}}, 0, 0, 0, "off"},
++            {"brightness", "Brightness", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"contrast", "Contrast", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"saturation", "Colour strength", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"gamma", "Gamma", "50 is the original", RowKind::Range, Applies::Now, {}, 0, 100, 5, "50"},
++            {"sound_timing", "Sound timing", "Steady: smoothest music. Low delay: if hits sound late", RowKind::Choice,
++             Applies::NextStart, {{"steady", "Steady"}, {"low_delay", "Low delay"}}, 0, 0, 0, "steady"},
++            {"widescreen", "Picture shape", "16:10 fills the Steam Deck screen", RowKind::Choice, Applies::NextStart,
++             {{"4:3", "4:3 (original)"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"auto", "Fit the window"}}, 0, 0, 0, "4:3"},
++            {"upscale", "Resolution", "Higher is sharper; 3x may dip on a Steam Deck", RowKind::Choice,
++             Applies::NextStart, {{"1", "1x"}, {"2", "2x"}, {"3", "3x"}}, 0, 0, 0, "1"},
++            {"quit", "Quit the game", "Back to Steam. Progress since your last save is lost", RowKind::Action, Applies::Action, {}, 0, 0,
++             0, ""},
++        };
++        return r;
++    }
++
++    Panel::Panel(const Values &current)
++    {
++        for (const Row &row : rows())
++        {
++            if (row.kind == RowKind::Action)
++                continue;
++            const auto it = current.find(row.key);
++            std::string v = it != current.end() ? it->second : std::string(row.def);
++            // Values the panel can't show (smooth200, classic...) display as the nearest choice but aren't changed
++            // unless the player changes them.
++            m_values[row.key] = v;
++        }
++    }
++
++    std::string Panel::valueLabel(const Row &row) const
++    {
++        const auto it = m_values.find(row.key);
++        if (it == m_values.end())
++            return "";
++        if (row.kind == RowKind::Range)
++            return it->second;
++        for (const ChoiceItem &c : row.choices)
++            if (it->second == c.value)
++                return c.label;
++        if (std::string(row.key) == "sound_timing")
++            return (it->second == "classic" || it->second == "smooth150") ? it->second : "Steady";
++        return it->second;
++    }
++
++    bool Panel::nextStartPending() const
++    {
++        for (const std::string &k : m_changed)
++            for (const Row &row : rows())
++                if (k == row.key && row.applies == Applies::NextStart)
++                    return true;
++        return false;
++    }
++
++    void Panel::step(const Row &row, int dir)
++    {
++        std::string &v = m_values[row.key];
++        const std::string before = v;
++        if (row.kind == RowKind::Range)
++        {
++            int n = std::atoi(v.c_str());
++            n = std::clamp(n + dir * row.step, row.min, row.max);
++            v = std::to_string(n);
++        }
++        else if (row.kind == RowKind::Choice)
++        {
++            const int count = static_cast<int>(row.choices.size());
++            int i = 0;
++            while (i < count && v != row.choices[i].value)
++                ++i;
++            if (i == count)
++                i = 0; // an unlisted value: the first step lands on the first choice
++            else
++                i = (i + dir + count) % count;
++            v = row.choices[i].value;
++        }
++        if (v != before && std::find(m_changed.begin(), m_changed.end(), row.key) == m_changed.end())
++            m_changed.push_back(row.key);
++    }
++
++    PanelEvent Panel::update(uint16_t buttons, int64_t nowMs)
++    {
++        PanelEvent ev;
++        if (!m_started)
++        {
++            m_started = true;
++            // First frame: whatever is held now (the Select that opened the panel) is ignored until let go.
++            m_heldAtOpen = buttons;
++            m_prev = buttons;
++            return ev;
++        }
++        m_heldAtOpen &= buttons;
++        const uint16_t live = static_cast<uint16_t>(buttons & ~m_heldAtOpen);
++        const uint16_t pressed = static_cast<uint16_t>(live & ~(m_prev & ~m_heldAtOpen));
++        m_prev = buttons;
++
++        // Held Up/Down/Left/Right repeat.
++        uint16_t act = pressed;
++        constexpr uint16_t kRepeatable = kPadUp | kPadDown | kPadLeft | kPadRight;
++        if (const uint16_t newDir = pressed & kRepeatable)
++        {
++            m_repeatButton = static_cast<uint16_t>(newDir & (~newDir + 1)); // lowest new one
++            m_repeatAt = nowMs + kRepeatDelayMs;
++        }
++        else if (m_repeatButton && (live & m_repeatButton) && nowMs >= m_repeatAt)
++        {
++            act |= m_repeatButton;
++            m_repeatAt = nowMs + kRepeatEveryMs;
++        }
++        else if (!(live & m_repeatButton))
++            m_repeatButton = 0;
++
++        const std::vector<Row> &r = rows();
++        const int count = static_cast<int>(r.size());
++        if (act & (kPadCircle | kPadStart | kPadSelect))
++        {
++            ev.type = PanelEvent::Close;
++            m_quitArmed = false;
++            return ev;
++        }
++        if (act & (kPadUp | kPadDown))
++        {
++            m_selected = (m_selected + ((act & kPadDown) ? 1 : count - 1)) % count;
++            m_quitArmed = false;
++            return ev;
++        }
++        const Row &row = r[static_cast<size_t>(m_selected)];
++        if (act & (kPadLeft | kPadRight))
++        {
++            m_quitArmed = false;
++            if (row.kind == RowKind::Action)
++                return ev;
++            const std::string before = m_values[row.key];
++            step(row, (act & kPadRight) ? 1 : -1);
++            if (m_values[row.key] != before)
++                ev = {PanelEvent::Changed, row.key};
++            return ev;
++        }
++        if (act & kPadCross)
++        {
++            if (std::string(row.key) == "resume")
++                ev.type = PanelEvent::Close;
++            else if (std::string(row.key) == "quit")
++            {
++                if (m_quitArmed)
++                    ev.type = PanelEvent::Quit;
++                m_quitArmed = !m_quitArmed;
++            }
++            else if (row.kind == RowKind::Choice)
++            {
++                const std::string before = m_values[row.key];
++                step(row, 1);
++                if (m_values[row.key] != before)
++                    ev = {PanelEvent::Changed, row.key};
++            }
++        }
++        return ev;
++    }
++
++    std::string setSettingsText(const std::string &oldText, const Values &changes)
++    {
++        std::vector<std::string> lines;
++        std::size_t pos = 0;
++        while (pos < oldText.size())
++        {
++            std::size_t nl = oldText.find('\n', pos);
++            if (nl == std::string::npos)
++                nl = oldText.size();
++            lines.push_back(oldText.substr(pos, nl - pos));
++            pos = nl + 1;
++        }
++        std::map<std::string, bool> done;
++        for (std::string &line : lines)
++        {
++            const std::size_t hash = line.find('#');
++            const std::string body = line.substr(0, hash);
++            const std::size_t eq = body.find('=');
++            if (eq == std::string::npos)
++                continue;
++            const std::string key = lower(trim(body.substr(0, eq)));
++            const auto it = changes.find(key);
++            if (it == changes.end())
++                continue;
++            if (done[key])
++            {
++                line = "# " + line + "    # replaced by the line above (quick menu)";
++                continue;
++            }
++            const std::string comment = hash == std::string::npos ? std::string() : "    " + line.substr(hash);
++            line = key + " = " + it->second + comment;
++            done[key] = true;
++        }
++        std::string out;
++        for (const std::string &line : lines)
++            out += line + "\n";
++        for (const auto &[key, value] : changes)
++            if (!done[key])
++                out += key + " = " + value + "    # set in the quick menu\n";
++        return out;
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.h b/ps2xRuntime/src/lib/host/quickmenu_panel.h
+new file mode 100644
+index 0000000..d85ef1a
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_panel.h
+@@ -0,0 +1,100 @@
++// Beta 2: the in-game quick menu panel (model only: rows, values, buttons, saving). No window code; see quickmenu_ui.cpp
++// for drawing and the game side. Values use settings.txt's keys and words, so the file, the launcher and the panel agree.
++#pragma once
++#include <cstdint>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace b3qm
++{
++    enum class RowKind
++    {
++        Choice, // left/right steps through a list of words
++        Range,  // left/right steps a number
++        Action  // A runs it
++    };
++    enum class Applies
++    {
++        Now,       // takes effect while the menu is open
++        NextStart, // saved now, used the next time the game starts
++        Action
++    };
++
++    struct ChoiceItem
++    {
++        const char *value; // as in settings.txt
++        const char *label; // as shown
++    };
++
++    struct Row
++    {
++        const char *key; // settings.txt key, or "resume" / "quit"
++        const char *label;
++        const char *help;
++        RowKind kind;
++        Applies applies;
++        std::vector<ChoiceItem> choices; // Choice
++        int min = 0, max = 0, step = 0;  // Range
++        const char *def = "";            // the default, as in settings.txt (Choice/Range)
++    };
++
++    // Every row, in order. Same defaults as the game's settings reader (player_settings.cpp).
++    const std::vector<Row> &rows();
++
++    using Values = std::map<std::string, std::string>; // key -> settings.txt value
++
++    // PS2 pad bits (pressed = 1), as in quickmenu_combo.h.
++    enum : uint16_t
++    {
++        kPadSelect = 1u << 0, kPadStart = 1u << 3, kPadUp = 1u << 4, kPadRight = 1u << 5, kPadDown = 1u << 6,
++        kPadLeft = 1u << 7, kPadCross = 1u << 14, kPadCircle = 1u << 13
++    };
++
++    struct PanelEvent
++    {
++        enum Type { None, Changed, Close, Quit } type = None;
++        std::string key; // Changed: which setting
++    };
++
++    class Panel
++    {
++    public:
++        // current: what the game is using now (missing keys = the default).
++        explicit Panel(const Values &current);
++
++        // Feed the pad (pressed = 1) every frame the panel is open. Up/Down move, Left/Right change (both repeat when held),
++        // Cross runs the selected action or steps a choice forward, Circle / Start / Select close. A button already held
++        // when the panel opened does nothing until it's let go.
++        PanelEvent update(uint16_t buttons, int64_t nowMs);
++
++        int selected() const { return m_selected; }
++        const Values &values() const { return m_values; }
++        std::string valueLabel(const Row &row) const;
++        // Keys the player changed (only these are saved; a launch option for an untouched key stays a launch option).
++        const std::vector<std::string> &changedKeys() const { return m_changed; }
++        // True once a "next start" setting has changed (the panel says "Some changes apply next time the game starts").
++        bool nextStartPending() const;
++        // Quit asks twice: the first Cross arms it ("Press again to quit"), anything else disarms.
++        bool quitArmed() const { return m_quitArmed; }
++
++        // For tests and the screenshot harness.
++        void select(int row) { m_selected = row; }
++
++    private:
++        void step(const Row &row, int dir);
++        Values m_values;
++        std::vector<std::string> m_changed;
++        int m_selected = 0;
++        bool m_started = false;
++        uint16_t m_prev = 0;
++        uint16_t m_heldAtOpen = 0;
++        int64_t m_repeatAt = 0;
++        uint16_t m_repeatButton = 0;
++        bool m_quitArmed = false;
++    };
++
++    // settings.txt with the given keys set: replaces each key's existing line (keeping its comment), or adds a line at
++    // the end. Other lines, comments and unknown keys stay exactly as they were.
++    std::string setSettingsText(const std::string &oldText, const Values &changes);
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_ui.cpp b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
+new file mode 100644
+index 0000000..d1191b8
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
+@@ -0,0 +1,352 @@
++// Beta 2: the in-game quick menu (see quickmenu_ui.h).
++#include "quickmenu_ui.h"
++
++#include "host_rumble.h"
++#include "quickmenu_combo.h"
++#include "quickmenu_panel.h"
++
++#include "../player_settings.h"
++#include "../ps2_audio_stream.h"
++#include "ps2_runtime.h"
++#include "raylib.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++#include <sstream>
++#include <string>
++
++uint16_t ps2HostButtonsDown(); // ps2_pad.cpp
++
++namespace quickmenu
++{
++    namespace
++    {
++        // Shared between the pad thread and the render thread.
++        std::atomic<bool> g_openRequested{false};
++        std::atomic<bool> g_closed{false}; // the pad thread calls combo.panel_closed() on its next read
++        std::atomic<bool> g_open{false};
++        std::atomic<GraphicsHook> g_graphicsHook{nullptr};
++
++        int64_t nowMs()
++        {
++            using namespace std::chrono;
++            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
++        }
++
++        bool enabled()
++        {
++            static const bool on = [] {
++                const char *v = std::getenv("PS2X_QUICKMENU");
++                return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0));
++            }();
++            return on;
++        }
++
++        bool isGraphicsKey(const std::string &k)
++        {
++            return k == "sharpen" || k == "sharpen_strength" || k == "fxaa" || k == "brightness" || k == "contrast" ||
++                   k == "saturation" || k == "gamma";
++        }
++
++        bool appliesNow(const b3qm::Row &row)
++        {
++            if (row.applies != b3qm::Applies::Now)
++                return false;
++            return !isGraphicsKey(row.key) || g_graphicsHook.load() != nullptr;
++        }
++
++        // ---- render-thread state ----
++        std::unique_ptr<b3qm::Panel> g_panel;
++        Font g_font{};
++        bool g_fontLoaded = false;
++        bool g_ownFont = false;
++        std::string g_saveMessage;
++
++        void loadFont()
++        {
++            if (g_fontLoaded)
++                return;
++            g_fontLoaded = true;
++            std::vector<std::string> candidates;
++            if (const char *f = std::getenv("B3_FONT"))
++                candidates.push_back(f);
++            for (const char *p : {"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
++                                  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
++                                  "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
++                                  "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
++                                  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"})
++                candidates.push_back(p);
++            for (const std::string &path : candidates)
++            {
++                std::error_code ec;
++                if (path.empty() || !std::filesystem::exists(path, ec))
++                    continue;
++                Font f = LoadFontEx(path.c_str(), 48, nullptr, 0);
++                if (f.texture.id != 0 && f.glyphCount > 0)
++                {
++                    g_font = f;
++                    g_ownFont = true;
++                    SetTextureFilter(g_font.texture, TEXTURE_FILTER_BILINEAR);
++                    return;
++                }
++                UnloadFont(f);
++            }
++            g_font = GetFontDefault();
++        }
++
++        void text(const std::string &s, float x, float y, float size, Color c)
++        {
++            DrawTextEx(g_font, s.c_str(), {x, y}, size, size * 0.02f, c);
++        }
++
++        float textWidth(const std::string &s, float size) { return MeasureTextEx(g_font, s.c_str(), size, size * 0.02f).x; }
++
++        // The launcher's colours, so the two look like one program.
++        const Color kPanel{28, 32, 42, 240};
++        const Color kRow{36, 41, 54, 255};
++        const Color kRowHi{52, 59, 78, 255};
++        const Color kAccent{242, 140, 40, 255};
++        const Color kText{236, 238, 242, 255};
++        const Color kMuted{150, 156, 170, 255};
++        const Color kWarn{235, 95, 85, 255};
++
++        void applyLive(const std::string &key, const std::string &value)
++        {
++            const b3qm::Values &v = g_panel->values();
++            if (key == "volume")
++                spu2AudioSetVolume(std::atoi(value.c_str()));
++            else if (key == "rumble" || key == "rumble_strength")
++                host_rumble::setSettings(v.at("rumble") == "on", std::atoi(v.at("rumble_strength").c_str()));
++            else if (isGraphicsKey(key))
++                if (GraphicsHook hook = g_graphicsHook.load())
++                    hook(key.c_str(), value.c_str());
++        }
++
++        void save()
++        {
++            const std::vector<std::string> &changed = g_panel->changedKeys();
++            if (changed.empty())
++                return;
++            const std::string &path = player_settings::filePath();
++            if (path.empty() || path == "none")
++            {
++                std::fprintf(stderr, "[quickmenu] settings file off: changes last until the game is closed\n");
++                return;
++            }
++            std::string old;
++            if (std::ifstream in{path}; in)
++            {
++                std::stringstream ss;
++                ss << in.rdbuf();
++                old = ss.str();
++            }
++            b3qm::Values changes;
++            for (const std::string &k : changed)
++                changes[k] = g_panel->values().at(k);
++            // Write next to the file, then rename over it, so a crash mid-write can't leave half a settings file.
++            const std::string tmp = path + ".new";
++            {
++                std::ofstream out{tmp, std::ios::trunc};
++                out << b3qm::setSettingsText(old, changes);
++                if (!out)
++                {
++                    std::fprintf(stderr, "[quickmenu] couldn't write %s: changes last until the game is closed\n", tmp.c_str());
++                    return;
++                }
++            }
++            std::error_code ec;
++            std::filesystem::rename(tmp, path, ec);
++            if (ec)
++                std::fprintf(stderr, "[quickmenu] couldn't save %s (%s)\n", path.c_str(), ec.message().c_str());
++            else
++                std::fprintf(stderr, "[quickmenu] saved %zu change(s) to %s\n", changed.size(), path.c_str());
++        }
++
++        void open(PS2Runtime &rt)
++        {
++            b3qm::Values current;
++            for (const auto &[k, v] : player_settings::valuesInUse())
++                current[k] = v;
++            g_panel = std::make_unique<b3qm::Panel>(current);
++            loadFont();
++            rt.setGamePaused(true);
++            g_open.store(true);
++            std::fprintf(stderr, "[quickmenu] open\n");
++        }
++
++        void close(PS2Runtime &rt)
++        {
++            save();
++            g_panel.reset();
++            g_open.store(false);
++            g_closed.store(true); // before resuming, so the pad thread sees it on its first read
++            rt.setGamePaused(false);
++            std::fprintf(stderr, "[quickmenu] closed\n");
++        }
++
++        void draw()
++        {
++            const float W = static_cast<float>(GetScreenWidth());
++            const float H = static_cast<float>(GetScreenHeight());
++            DrawRectangle(0, 0, static_cast<int>(W), static_cast<int>(H), Color{0, 0, 0, 150});
++
++            const float s = H / 800.0f; // laid out for the Deck's 1280x800, scaled to the window
++            const float pw = std::min(W - 40.0f * s, 880.0f * s);
++            const float px = (W - pw) / 2.0f;
++            const float top = 36.0f * s, bottom = H - 36.0f * s;
++            DrawRectangleRounded({px, top, pw, bottom - top}, 0.03f, 8, kPanel);
++
++            text("Quick menu", px + 32 * s, top + 22 * s, 40 * s, kText);
++            const std::string sub = "Game paused";
++            text(sub, px + pw - 32 * s - textWidth(sub, 24 * s), top + 34 * s, 24 * s, kAccent);
++
++            const std::vector<b3qm::Row> &rows = b3qm::rows();
++            const float rowH = 50.0f * s, gap = 6.0f * s;
++            const float listTop = top + 84 * s;
++            const float listBottom = bottom - 96 * s;
++            const int visible = std::max(1, static_cast<int>((listBottom - listTop) / (rowH + gap)));
++            const int sel = g_panel->selected();
++            const int count = static_cast<int>(rows.size());
++            int first = std::clamp(sel - visible / 2, 0, std::max(0, count - visible));
++
++            for (int i = first; i < std::min(count, first + visible); ++i)
++            {
++                const b3qm::Row &row = rows[static_cast<size_t>(i)];
++                const float y = listTop + static_cast<float>(i - first) * (rowH + gap);
++                const bool hi = i == sel;
++                DrawRectangleRounded({px + 24 * s, y, pw - 48 * s, rowH}, 0.15f, 6, hi ? kRowHi : kRow);
++                if (hi)
++                    DrawRectangle(static_cast<int>(px + 24 * s), static_cast<int>(y), static_cast<int>(5 * s),
++                                  static_cast<int>(rowH), kAccent);
++                const bool isQuit = std::strcmp(row.key, "quit") == 0;
++                std::string label = row.label;
++                if (isQuit && g_panel->quitArmed())
++                    label = "Press A again to quit";
++                text(label, px + 46 * s, y + (rowH - 26 * s) / 2, 26 * s, isQuit && g_panel->quitArmed() ? kWarn : kText);
++                if (row.kind != b3qm::RowKind::Action)
++                {
++                    std::string value = g_panel->valueLabel(row);
++                    if (!appliesNow(row))
++                        value += "  (next start)";
++                    const float vs = 24 * s;
++                    const float vx = px + pw - 48 * s - textWidth(value, vs) - (hi ? 30 * s : 0);
++                    text(value, vx, y + (rowH - vs) / 2, vs, hi ? kAccent : kMuted);
++                    if (hi)
++                    {
++                        text("<", vx - 22 * s, y + (rowH - vs) / 2, vs, kAccent);
++                        text(">", px + pw - 60 * s, y + (rowH - vs) / 2, vs, kAccent);
++                    }
++                }
++            }
++            if (first > 0)
++                text("...", px + pw / 2, listTop - 26 * s, 22 * s, kMuted);
++            if (first + visible < count)
++                text("...", px + pw / 2, listBottom - 4 * s, 22 * s, kMuted);
++
++            // Help for the selected row, then the button hints.
++            const b3qm::Row &cur = rows[static_cast<size_t>(sel)];
++            std::string help = cur.help;
++            if (cur.kind != b3qm::RowKind::Action && !appliesNow(cur))
++                help += help.empty() ? "Saved now, used the next time the game starts" : ". Saved now, used next start";
++            else if (isGraphicsKey(cur.key))
++                help += ". Shows when you go back to the game"; // the paused picture is the last frame drawn
++            text(help, px + 32 * s, bottom - 84 * s, 22 * s, kMuted);
++            bool pending = false;
++            for (const std::string &k : g_panel->changedKeys())
++                for (const b3qm::Row &row : rows)
++                    if (k == row.key && !appliesNow(row))
++                        pending = true;
++            const std::string hints = "A  Select     Left/Right  Change     B  Back to the game";
++            text(hints, px + 32 * s, bottom - 48 * s, 22 * s, kText);
++            if (pending)
++            {
++                const std::string note = "Some changes apply next start";
++                text(note, px + pw - 32 * s - textWidth(note, 22 * s), bottom - 48 * s, 22 * s, kAccent);
++            }
++        }
++
++        // Testing: one automatic open, screenshot and close.
++        void screenshotTest(PS2Runtime &rt)
++        {
++            static const char *path = std::getenv("PS2X_QUICKMENU_SHOT");
++            if (!path || !*path)
++                return;
++            static const double at = [] {
++                const char *v = std::getenv("PS2X_QUICKMENU_SHOT_AT");
++                return v ? std::atof(v) : 20.0;
++            }();
++            static int stage = 0; // 0 waiting, 1 open, 2 done
++            static int frames = 0;
++            if (stage == 0 && GetTime() >= at)
++            {
++                open(rt);
++                if (const char *row = std::getenv("PS2X_QUICKMENU_SHOT_ROW"))
++                    g_panel->select(std::atoi(row));
++                stage = 1;
++            }
++            else if (stage == 1 && ++frames == 30)
++            {
++                TakeScreenshot(path); // raylib saves relative to the working folder unless the path is absolute
++                std::fprintf(stderr, "[quickmenu] screenshot %s\n", path);
++            }
++            else if (stage == 1 && frames > 60)
++            {
++                close(rt);
++                stage = 2;
++            }
++        }
++    }
++
++    void setGraphicsHook(GraphicsHook hook) { g_graphicsHook.store(hook); }
++
++    bool isOpen() { return g_open.load(); }
++
++    uint16_t filterGameButtons(uint16_t pressed)
++    {
++        if (!enabled())
++            return pressed;
++        static b3qm::QuickMenuCombo combo;
++        if (g_closed.exchange(false))
++            combo.panel_closed();
++        const b3qm::ComboOutput out = combo.update(pressed, nowMs());
++        if (out.open_panel)
++            g_openRequested.store(true);
++        return out.game;
++    }
++
++    void frame(PS2Runtime &rt)
++    {
++        screenshotTest(rt);
++        if (!g_panel && g_openRequested.exchange(false))
++            open(rt);
++        if (!g_panel)
++            return;
++        const b3qm::PanelEvent ev = g_panel->update(ps2HostButtonsDown(), nowMs());
++        if (ev.type == b3qm::PanelEvent::Changed)
++        {
++            for (const b3qm::Row &row : b3qm::rows())
++                if (ev.key == row.key && appliesNow(row))
++                    applyLive(ev.key, g_panel->values().at(ev.key));
++        }
++        else if (ev.type == b3qm::PanelEvent::Close)
++        {
++            close(rt);
++            return;
++        }
++        else if (ev.type == b3qm::PanelEvent::Quit)
++        {
++            save();
++            std::fprintf(stderr, "[quickmenu] quit\n");
++            rt.requestStop();
++            return;
++        }
++        draw();
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/quickmenu_ui.h b/ps2xRuntime/src/lib/host/quickmenu_ui.h
+new file mode 100644
+index 0000000..89a94ae
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/quickmenu_ui.h
+@@ -0,0 +1,28 @@
++// Beta 2: the in-game quick menu (hold Select, or Select+Start). Pauses the game and shows the panel over the frozen
++// picture. Settings off: PS2X_QUICKMENU=off passes Select straight through (no menu).
++#pragma once
++#include <cstdint>
++
++class PS2Runtime;
++
++namespace quickmenu
++{
++    // Guest pad thread, player 1, every pad read: takes the buttons held (pressed = 1) and returns what the game should
++    // see. Asks the render thread to open the menu when the combo is made.
++    uint16_t filterGameButtons(uint16_t pressed);
++
++    // Render thread, every frame, after the game's picture is drawn and before EndDrawing(). Opens, runs and draws the
++    // menu; pauses and resumes the game.
++    void frame(PS2Runtime &rt);
++
++    bool isOpen();
++
++    // The graphics renderer registers this so sharpening, FXAA and colour apply while the menu is open. Without it those
++    // rows say "next start". Called on the render thread with settings.txt's key and value; the renderer must apply them
++    // on its own thread (e.g. at its next frame).
++    using GraphicsHook = void (*)(const char *key, const char *value);
++    void setGraphicsHook(GraphicsHook hook);
++
++    // Testing: PS2X_QUICKMENU_SHOT=<file.png> opens the menu once (after PS2X_QUICKMENU_SHOT_AT seconds, default 20),
++    // saves a screenshot and closes it again.
++}
+diff --git a/ps2xRuntime/src/lib/host/rumble.cpp b/ps2xRuntime/src/lib/host/rumble.cpp
+new file mode 100644
+index 0000000..0a1b797
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/rumble.cpp
+@@ -0,0 +1,126 @@
++#include "rumble.h"
++
++#include <fcntl.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <filesystem>
++
++namespace b3rumble {
++namespace {
++constexpr size_t kBits = sizeof(unsigned long) * 8;
++bool test_bit(const unsigned long* a, int bit) { return (a[bit / kBits] >> (bit % kBits)) & 1; }
++int64_t now_ms() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++std::string lower(std::string s) {
++    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    return s;
++}
++}  // namespace
++
++std::vector<Device> list_rumble_devices() {
++    std::vector<Device> out;
++    std::error_code ec;
++    std::vector<std::string> paths;
++    for (auto& e : std::filesystem::directory_iterator("/dev/input", ec)) {
++        const std::string n = e.path().filename().string();
++        if (n.rfind("event", 0) == 0) paths.push_back(e.path().string());
++    }
++    std::sort(paths.begin(), paths.end());
++    for (const auto& p : paths) {
++        bool writable = true;
++        int fd = ::open(p.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
++        if (fd < 0) { writable = false; fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK); }
++        if (fd < 0) continue;
++        unsigned long ff[(FF_CNT + kBits - 1) / kBits] = {};
++        char name[256] = {};
++        const bool ok = ioctl(fd, EVIOCGBIT(EV_FF, sizeof ff), ff) >= 0 && test_bit(ff, FF_RUMBLE);
++        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
++        ::close(fd);
++        if (ok) out.push_back({p, name, writable});
++    }
++    return out;
++}
++
++int pick_device(const std::vector<Device>& devs, const std::string& prefer) {
++    auto find = [&](auto pred) {
++        for (size_t i = 0; i < devs.size(); i++) if (devs[i].writable && pred(lower(devs[i].name))) return static_cast<int>(i);
++        return -1;
++    };
++    int i = -1;
++    if (!prefer.empty()) i = find([&](const std::string& n) { return n == lower(prefer); });
++    if (i < 0) i = find([](const std::string& n) { return n.find("x-box 360") != std::string::npos || n.find("steam virtual") != std::string::npos; });
++    if (i < 0) i = find([](const std::string& n) { return n.find("steam deck") != std::string::npos; });
++    if (i < 0) i = find([](const std::string&) { return true; });
++    return i;
++}
++
++Motors from_dualshock2(uint8_t small_on, uint8_t large, float strength) {
++    strength = std::clamp(strength, 0.0f, 1.0f);
++    Motors m;
++    m.strong = static_cast<uint16_t>(std::min(65535.0f, large * 257.0f * strength));
++    m.weak = small_on ? static_cast<uint16_t>(65535.0f * 0.75f * strength) : 0;  // the small motor is a fixed buzz
++    return m;
++}
++
++Rumble::~Rumble() { close(); }
++
++bool Rumble::open(const std::string& path) {
++    close();
++    fd_ = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
++    return fd_ >= 0;
++}
++
++bool Rumble::set(Motors m, int hold_ms) {
++    if (fd_ < 0) return false;
++    hold_ms_ = std::max(50, hold_ms);
++    if (m.strong == 0 && m.weak == 0) { stop(); return true; }
++    ff_effect e{};
++    e.type = FF_RUMBLE;
++    e.id = static_cast<int16_t>(effect_id_);  // -1 uploads a new one, otherwise updates ours in place
++    e.u.rumble.strong_magnitude = m.strong;
++    e.u.rumble.weak_magnitude = m.weak;
++    e.replay.length = static_cast<uint16_t>(hold_ms_);
++    if (ioctl(fd_, EVIOCSFF, &e) < 0) return false;
++    effect_id_ = e.id;
++    input_event ev{};
++    ev.type = EV_FF;
++    ev.code = static_cast<uint16_t>(effect_id_);
++    ev.value = 1;
++    if (write(fd_, &ev, sizeof ev) != static_cast<ssize_t>(sizeof ev)) return false;
++    cur_ = m;
++    last_ms_ = now_ms();
++    return true;
++}
++
++void Rumble::tick() {
++    if (fd_ < 0 || (cur_.strong == 0 && cur_.weak == 0)) return;
++    if (now_ms() - last_ms_ >= hold_ms_ / 2) set(cur_, hold_ms_);
++}
++
++void Rumble::stop() {
++    if (fd_ < 0) return;
++    if (effect_id_ >= 0) {
++        input_event ev{};
++        ev.type = EV_FF;
++        ev.code = static_cast<uint16_t>(effect_id_);
++        ev.value = 0;
++        (void)!write(fd_, &ev, sizeof ev);
++    }
++    cur_ = {};
++}
++
++void Rumble::close() {
++    if (fd_ < 0) return;
++    stop();
++    if (effect_id_ >= 0) ioctl(fd_, EVIOCRMFF, effect_id_);
++    ::close(fd_);
++    fd_ = -1;
++    effect_id_ = -1;
++}
++}  // namespace b3rumble
+diff --git a/ps2xRuntime/src/lib/host/rumble.h b/ps2xRuntime/src/lib/host/rumble.h
+new file mode 100644
+index 0000000..f60f318
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/rumble.h
+@@ -0,0 +1,45 @@
++// Beta 2 prep: controller vibration through Linux force feedback (evdev FF_RUMBLE), no new library.
++// GLFW (used by raylib, the game's window and input) has no rumble at all, so this talks to the kernel directly.
++// On the Steam Deck the "motors" are the touchpad haptics; both Steam's virtual Xbox pad (Game Mode) and the
++// hid-steam device ("Steam Deck") accept FF_RUMBLE.
++#pragma once
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace b3rumble {
++struct Device {
++    std::string path;   // /dev/input/eventN
++    std::string name;   // "Microsoft X-Box 360 pad 0", "Steam Deck", ...
++    bool writable = false;
++};
++// Every input device that says it can rumble.
++std::vector<Device> list_rumble_devices();
++// Which one to use: the one whose name matches 'prefer' (the gamepad name raylib reports), else Steam's virtual
++// pad, else the Deck itself, else the first writable one. -1 = none.
++int pick_device(const std::vector<Device>& devs, const std::string& prefer);
++
++// The PS2 DualShock 2 (libpad "act direct" bytes): actuator 0 = small motor, on/off; actuator 1 = large motor, 0-255.
++struct Motors { uint16_t strong = 0, weak = 0; };  // Linux magnitudes, 0-65535
++Motors from_dualshock2(uint8_t small_on, uint8_t large, float strength = 1.0f);
++
++class Rumble {
++public:
++    ~Rumble();
++    bool open(const std::string& path);
++    bool is_open() const { return fd_ >= 0; }
++    // Sets both motors. The effect lasts 'hold_ms' unless set() or tick() is called again, so a crashed or paused
++    // game never leaves the controller buzzing.
++    bool set(Motors m, int hold_ms = 250);
++    void tick();          // call each frame: refreshes a non-zero effect before it runs out
++    void stop();
++    void close();
++
++private:
++    int fd_ = -1;
++    int effect_id_ = -1;
++    Motors cur_{};
++    int64_t last_ms_ = 0;
++    int hold_ms_ = 250;
++};
++}  // namespace b3rumble
 diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
 new file mode 100644
-index 0000000..c44ec47
+index 0000000..7f5f1f3
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/player_settings.cpp
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,195 @@
 +// Beta 2 prep: the player settings file. See player_settings.h.
 +#include "player_settings.h"
 +
@@ -3050,6 +4577,8 @@ index 0000000..c44ec47
 +            {"gamma", "PS2X_GAMMA", "50", Kind::Range, {}, 0, 100},
 +            {"volume", "PS2X_VOLUME", "100", Kind::Range, {}, 0, 100},
 +            {"sound_timing", "PS2X_AUDIO_SYNC", "steady", Kind::Choice, {"steady", "low_delay", "smooth200", "smooth150", "classic"}},
++            {"rumble", "PS2X_RUMBLE", "on", Kind::Choice, {"on", "off"}},
++            {"rumble_strength", "PS2X_RUMBLE_STRENGTH", "100", Kind::Range, {}, 0, 100},
 +        };
 +        return k;
 +    }
@@ -3145,6 +4674,15 @@ index 0000000..c44ec47
 +        return p;
 +    }
 +
++    namespace
++    {
++        std::string g_filePath;
++        std::vector<std::pair<std::string, std::string>> g_inUse;
++    }
++
++    const std::string &filePath() { return g_filePath; }
++    const std::vector<std::pair<std::string, std::string>> &valuesInUse() { return g_inUse; }
++
 +    void apply()
 +    {
 +        static bool s_done = false;
@@ -3201,17 +4739,19 @@ index 0000000..c44ec47
 +            if (env && *env && !valid(k[i], env))
 +                setenv(k[i].env, r[i].value.c_str(), 1);
 +            summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++            g_inUse.emplace_back(k[i].name, r[i].value);
 +        }
++        g_filePath = path;
 +        std::fprintf(stderr, "[settings] %s: %s; %s\n", path.c_str(),
 +                     path == "none" ? "settings file off (PS2X_SETTINGS=none)" : read ? "read" : "not found", summary.c_str());
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/player_settings.h b/ps2xRuntime/src/lib/player_settings.h
 new file mode 100644
-index 0000000..65985eb
+index 0000000..76a6d1d
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/player_settings.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,69 @@
 +// Beta 2 prep: the player settings file (settings.txt), table-driven.
 +//
 +// Replaces the two-key table inside ps2ApplySettingsFile() (patches/all-runtime-changes.diff, Kernel/EeScheduler.cpp side)
@@ -3273,6 +4813,11 @@ index 0000000..65985eb
 +    // program), resolve, set the environment variables that came from the file or replaced an invalid launch option,
 +    // and print one summary line to stderr. Runs once.
 +    void apply();
++
++    // Beta 2 quick menu: the settings file apply() read ("none" when off), and each key's value in use (key -> value),
++    // as resolved by apply(). Empty before apply() has run.
++    const std::string &filePath();
++    const std::vector<std::pair<std::string, std::string>> &valuesInUse();
 +}
 +
 +#include "player_settings_resolve.inl"
@@ -3315,7 +4860,7 @@ index 0000000..251aa39
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
-index 70af41d..85f0124 100644
+index 70af41d..30bb472 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 @@ -9,6 +9,7 @@
@@ -3384,7 +4929,51 @@ index 70af41d..85f0124 100644
  
      size_t produced = 0u;
      double phase = (ratio == 1.0) ? 0.0 : m_phase;
-@@ -155,15 +189,73 @@ uint64_t spu2AudioUnderruns()
+@@ -126,10 +160,12 @@ namespace
+     std::atomic<Spu2FrameRing *> g_activeRing{nullptr};
+ 
+ #if !defined(PLATFORM_VITA)
++    std::atomic<bool> g_audioPaused{false};
++
+     void fillHostAudio(void *buffer, unsigned int frames)
+     {
+         Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire);
+-        if (!ring)
++        if (!ring || g_audioPaused.load(std::memory_order_acquire))
+         {
+             std::memset(buffer, 0, static_cast<size_t>(frames) * 2u * sizeof(int16_t));
+             return;
+@@ -144,6 +180,29 @@ namespace
+     std::atomic<uint64_t> g_pushedFrames{0};
+ }
+ 
++namespace
++{
++    std::atomic<AudioStream *> g_liveStream{nullptr};
++}
++
++void spu2AudioSetVolume(int percent)
++{
++    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
++#if !defined(PLATFORM_VITA)
++    if (AudioStream *s = g_liveStream.load(std::memory_order_acquire))
++        SetAudioStreamVolume(*s, static_cast<float>(percent) / 100.0f);
++#endif
++}
++
++void spu2AudioSetPaused(bool paused)
++{
++#if !defined(PLATFORM_VITA)
++    g_audioPaused.store(paused, std::memory_order_release);
++#else
++    (void)paused;
++#endif
++}
++
+ uint64_t spu2AudioPushedFrames()
+ {
+     return g_pushedFrames.load(std::memory_order_relaxed);
+@@ -155,15 +214,73 @@ uint64_t spu2AudioUnderruns()
      return ring ? ring->underruns() : 0u;
  }
  
@@ -3459,7 +5048,7 @@ index 70af41d..85f0124 100644
      bool started = false;
      bool unavailable = false;
  #if !defined(PLATFORM_VITA)
-@@ -185,6 +277,7 @@ struct Spu2AudioOutput::Impl
+@@ -185,9 +302,11 @@ struct Spu2AudioOutput::Impl
              return;
          }
          g_activeRing.store(&ring, std::memory_order_release);
@@ -3467,8 +5056,20 @@ index 70af41d..85f0124 100644
          SetAudioStreamCallback(stream, &fillHostAudio);
          PlayAudioStream(stream);
          started = true;
++        g_liveStream.store(&stream, std::memory_order_release);
+ #endif
+     }
+ 
+@@ -196,6 +315,7 @@ struct Spu2AudioOutput::Impl
+ #if !defined(PLATFORM_VITA)
+         if (started)
+         {
++            g_liveStream.store(nullptr, std::memory_order_release);
+             StopAudioStream(stream);
+             g_activeRing.store(nullptr, std::memory_order_release);
+             UnloadAudioStream(stream);
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
-index e6282b5..5af1b52 100644
+index e6282b5..985506b 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.h
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
 @@ -26,6 +26,14 @@ public:
@@ -3496,13 +5097,19 @@ index e6282b5..5af1b52 100644
      std::atomic<size_t> m_readIndex{0};
      std::atomic<size_t> m_writeIndex{0};
      bool m_starving = true;
-@@ -49,6 +60,9 @@ private:
+@@ -49,6 +60,15 @@ private:
  uint64_t spu2AudioPushedFrames();
  uint64_t spu2AudioUnderruns();
  uint64_t spu2AudioLatencyDroppedFrames();
 +// Lowest and highest playback speed of the active ring since the last call (1.0 = normal; 0.95 = 5% slower, lower
 +// pitch). For the perf log; resets on read. Both 1.0 when there is no ring.
 +void spu2AudioTakeRateExtremes(double *lowest, double *highest);
++
++// Beta 2 quick menu: while paused the device plays silence and the ring is left as it is, so sound carries on from the
++// same place on resume with no underrun and no refill wait. Any thread.
++void spu2AudioSetPaused(bool paused);
++// Beta 2 quick menu: change the volume while playing (0..100). Render thread.
++void spu2AudioSetVolume(int percent);
  
  // Plays SPU2 output through the host audio device.
  class Spu2AudioOutput
@@ -4504,10 +6111,10 @@ index 0535620..4a65673 100644
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
-index 8590f14..d3a9013 100644
+index 8590f14..e3ba237 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
-@@ -25,7 +25,316 @@ namespace
+@@ -25,24 +25,377 @@ namespace
      constexpr uint16_t PAD_L2 = 0x0100u;
  }
  
@@ -4517,7 +6124,9 @@ index 8590f14..d3a9013 100644
 +#include <cstdlib>
 +
 +namespace
-+{
+ {
+-    if (!data || size < 32)
+-        return false;
 +    // Key presses collected by the render thread straight after raylib polls window events.
 +    // A tap shorter than one window frame (e.g. the Steam Deck on-screen keyboard) never shows
 +    // up in IsKeyDown(), but it does land in raylib's key-pressed queue.
@@ -4525,7 +6134,13 @@ index 8590f14..d3a9013 100644
 +    // How many more player-1 reads each latched button stays held (game thread only).
 +    uint8_t g_latchHold[16] = {};
 +    constexpr uint8_t kLatchReads = 3u;
-+
+ 
+-    std::memset(data, 0, 32);
+-    data[0] = 0x01;
+-    data[1] = kPadAnalogMarker;
+-    data[2] = 0xFF;
+-    data[3] = 0xFF;
+-    data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
 +    uint16_t hostKeyToPadMask(int key)
 +    {
 +        switch (key)
@@ -4601,7 +6216,7 @@ index 8590f14..d3a9013 100644
 +        return std::chrono::duration_cast<std::chrono::milliseconds>(
 +                   std::chrono::steady_clock::now().time_since_epoch()).count();
 +    }
-+
+ 
 +    // Round dead zone of 12%, then scaled so that 95% of the travel is full deflection.
 +    void stick(int rawX, int rawY, uint8_t &outX, uint8_t &outY)
 +    {
@@ -4795,6 +6410,9 @@ index 8590f14..d3a9013 100644
 +#endif
 +// -----------------------------------------------------------------------------------------------------------------
 +
++bool ps2GameInputHeld(); // ps2_runtime.cpp (Beta 2 quick menu)
++#include "host/quickmenu_ui.h"
++
 +// Called on the render thread right after EndDrawing() (which polls window events).
 +void ps2PadLatchHostInput()
 +{
@@ -4821,20 +6439,11 @@ index 8590f14..d3a9013 100644
 +    }
 +}
 +
-+bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
- {
-     if (!data || size < 32)
-         return false;
-@@ -37,12 +346,66 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
-     data[3] = 0xFF;
-     data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
- 
-+    // Host keyboard/gamepad drive player 1 only; other ports report a connected pad with
-+    // nothing pressed (previously every port mirrored player 1, so games saw both players
-+    // pressing every button at the same moment).
-+    if (port != 0)
-+        return true;
-+
++// Player 1's buttons (active-low) and sticks (data[4..7]) from the Deck controller, a gamepad or the keyboard.
++// forGame = false (the quick menu reading the pad on the render thread) leaves the game's latched presses alone.
++static uint16_t hostPadButtonsActiveLow(uint8_t *data, bool forGame)
++{
++    (void)forGame;
      uint16_t btns = 0xFFFFu;
      constexpr int kGamepad = 0;
      const bool useGamepad = IsGamepadAvailable(kGamepad);
@@ -4847,7 +6456,7 @@ index 8590f14..d3a9013 100644
 +        // Deck controller, Steam's virtual gamepad and keyboard together; any of them can press a button.
 +        deckpad::start();
 +        const bool focused = deckpad::focused();
-+        const uint32_t pressed = deckpad::g_presses.exchange(0u, std::memory_order_relaxed);
++        const uint32_t pressed = forGame ? deckpad::g_presses.exchange(0u, std::memory_order_relaxed) : 0u;
 +        if (deckpad::useHidraw())
 +        {
 +            if (focused)
@@ -4892,10 +6501,46 @@ index 8590f14..d3a9013 100644
      if (useGamepad)
      {
          if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
-@@ -119,6 +482,31 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -119,6 +472,70 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
              clearBit(PAD_SELECT);
      }
  
++    return btns;
++}
++
++// Beta 2 quick menu: player 1's buttons right now, pressed = 1 (render thread).
++uint16_t ps2HostButtonsDown()
++{
++    uint8_t scratch[32] = {};
++    return static_cast<uint16_t>(~hostPadButtonsActiveLow(scratch, false));
++}
++
++bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
++{
++    if (!data || size < 32)
++        return false;
++
++    std::memset(data, 0, 32);
++    data[0] = 0x01;
++    data[1] = kPadAnalogMarker;
++    data[2] = 0xFF;
++    data[3] = 0xFF;
++    data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
++
++    // Host keyboard/gamepad drive player 1 only; other ports report a connected pad with
++    // nothing pressed (previously every port mirrored player 1, so games saw both players
++    // pressing every button at the same moment).
++    if (port != 0)
++        return true;
++    // Beta 2 quick menu: the game gets no buttons while its menu is open (covers the moment between asking for the
++    // pause and the game reaching it).
++    if (ps2GameInputHeld())
++        return true;
++
++    uint16_t btns = hostPadButtonsActiveLow(data, true);
++    auto clearBit = [&btns](uint16_t mask)
++    { btns &= ~mask; };
++
 +    // TEST ONLY (round 37): PS2X_KEY_STICK=1 = I/J/K/L push the left stick fully (scripted overworld routes; the d-pad does not
 +    // steer there; also with a gamepad connected). Off by default: keyboard play is unchanged.
 +    static const bool s_keyStick = [] { const char *v = std::getenv("PS2X_KEY_STICK"); return v && v[0] == '1'; }();
@@ -4921,14 +6566,17 @@ index 8590f14..d3a9013 100644
 +        }
 +    }
 +
++    // Beta 2 quick menu: hold Select or press Select+Start opens it; a quick tap of Select still reaches the game.
++    btns = static_cast<uint16_t>(~quickmenu::filterGameButtons(static_cast<uint16_t>(~btns)));
++
      data[2] = static_cast<uint8_t>(btns & 0xFF);
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..7335327 100644
+index e60e0ba..0d803bb 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -28,8 +28,31 @@
+@@ -28,8 +28,33 @@
  #include <cstdio>
  #include <cstdlib>
  #include <thread>
@@ -4936,6 +6584,8 @@ index e60e0ba..7335327 100644
  #include <unordered_map>
  #include <sstream>
 +#include <functional>
++#include "host/host_rumble.h"
++#include "host/quickmenu_ui.h"
 +extern std::function<uint32_t(uint8_t *, uint32_t)> g_ps2GsReadBack; // ps2_memory.cpp (VIF1 transfers to memory)
 +namespace gs_pcsx2_mirror { void setReadBackKind(int kind); } // gs/gs_pcsx2_mirror.cpp
 +namespace ps2_vu1_thread
@@ -4960,7 +6610,7 @@ index e60e0ba..7335327 100644
  
  namespace ps2_stubs
  {
-@@ -377,6 +400,23 @@ namespace
+@@ -377,6 +402,23 @@ namespace
      }
  }
  
@@ -4984,7 +6634,7 @@ index e60e0ba..7335327 100644
  static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-@@ -459,13 +499,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -459,13 +501,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -5002,7 +6652,7 @@ index e60e0ba..7335327 100644
          Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
-@@ -477,6 +520,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -477,6 +522,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          return;
      }
  
@@ -5021,7 +6671,7 @@ index e60e0ba..7335327 100644
      if (s_perfLog && needsLatch && !s_scratch.empty() && width != 0u && height != 0u)
      {
          bool allBlack = true;
-@@ -605,6 +660,7 @@ void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+@@ -605,6 +662,7 @@ void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
  
  PS2Runtime::~PS2Runtime()
  {
@@ -5029,7 +6679,7 @@ index e60e0ba..7335327 100644
      try
      {
          requestStop();
-@@ -752,42 +808,121 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -752,42 +810,121 @@ bool PS2Runtime::syncCoreSubsystems()
      m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
                                      { m_gs.processGIFPacket(data, size); });
      m_memory.setGifArbiter(&m_gifArbiter);
@@ -5169,7 +6819,7 @@ index e60e0ba..7335327 100644
      resetIop();
      m_vu0.reset();
      m_vu1.reset();
-@@ -797,6 +932,16 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -797,6 +934,16 @@ bool PS2Runtime::syncCoreSubsystems()
      return true;
  }
  
@@ -5186,7 +6836,7 @@ index e60e0ba..7335327 100644
  bool PS2Runtime::initialize(const char *title)
  {
      try
-@@ -815,9 +960,34 @@ bool PS2Runtime::initialize(const char *title)
+@@ -815,9 +962,34 @@ bool PS2Runtime::initialize(const char *title)
  #if defined(PLATFORM_VITA)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
@@ -5222,7 +6872,7 @@ index e60e0ba..7335327 100644
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
  #endif
          SetTargetFPS(60);
-@@ -1006,6 +1176,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1006,6 +1178,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          if (!scratch)
          {
              maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
@@ -5234,7 +6884,7 @@ index e60e0ba..7335327 100644
          }
  
          if (ph.flags & 0x1u) // PF_X
-@@ -1431,6 +1606,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1431,6 +1608,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -5383,7 +7033,7 @@ index e60e0ba..7335327 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1447,6 +1764,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1447,6 +1766,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -5391,7 +7041,7 @@ index e60e0ba..7335327 100644
          return false;
      }
  
-@@ -1485,7 +1803,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,7 +1805,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -5404,7 +7054,7 @@ index e60e0ba..7335327 100644
  
      if (isStopRequested() || ctx->pc == 0u)
      {
-@@ -1494,6 +1817,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1494,6 +1819,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (ctx->pc == entryPc)
      {
@@ -5427,7 +7077,7 @@ index e60e0ba..7335327 100644
          ctx->pc = fallthroughPc;
      }
  
-@@ -2117,10 +2456,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2117,10 +2458,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
          return;
      }
      m_asyncCallbackStackTop = base & ~(kGuestHeapDefaultAlignment - 1u);
@@ -5471,7 +7121,7 @@ index e60e0ba..7335327 100644
      try
      {
          return m_memory.read8(vaddr);
-@@ -2134,6 +2506,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2134,6 +2508,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -5484,7 +7134,7 @@ index e60e0ba..7335327 100644
      try
      {
          return m_memory.read16(vaddr);
-@@ -2145,10 +2523,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2145,10 +2525,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
      }
  }
  
@@ -5578,7 +7228,7 @@ index e60e0ba..7335327 100644
          return m_memory.read32(vaddr);
      }
      catch (const std::exception &)
-@@ -2160,6 +2621,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2160,6 +2623,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -5591,7 +7241,7 @@ index e60e0ba..7335327 100644
      try
      {
          return m_memory.read64(vaddr);
-@@ -2173,6 +2640,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2173,6 +2642,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -5604,7 +7254,7 @@ index e60e0ba..7335327 100644
      try
      {
          return m_memory.read128(vaddr);
-@@ -2186,6 +2659,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2186,6 +2661,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
  {
@@ -5616,7 +7266,7 @@ index e60e0ba..7335327 100644
      ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
      try
      {
-@@ -2199,6 +2677,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
+@@ -2199,6 +2679,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
  
  void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
  {
@@ -5628,7 +7278,7 @@ index e60e0ba..7335327 100644
      ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
      try
      {
-@@ -2210,9 +2693,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2210,9 +2695,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
      }
  }
  
@@ -5650,7 +7300,7 @@ index e60e0ba..7335327 100644
      try
      {
          m_memory.write32(vaddr, value);
-@@ -2226,7 +2721,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2226,7 +2723,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
  {
@@ -5668,7 +7318,7 @@ index e60e0ba..7335327 100644
      try
      {
          m_memory.write64(vaddr, value);
-@@ -2239,6 +2744,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2239,6 +2746,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
  {
@@ -5680,7 +7330,46 @@ index e60e0ba..7335327 100644
      alignas(16) uint64_t _parts[2];
      _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
      ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
-@@ -2317,7 +2827,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2286,6 +2798,38 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+     drainCompletedDmacHandlers(rdram);
+ }
+ 
++namespace
++{
++    std::atomic<bool> g_gamePaused{false};
++}
++
++bool ps2GameInputHeld() { return g_gamePaused.load(std::memory_order_acquire); }
++
++// Beta 2 quick menu. Order on pause: no input, sound to silence, vibration off, then the EE holds at its next
++// checkpoint. On resume the reverse, so the game never runs with the sound still held.
++void PS2Runtime::setGamePaused(bool paused)
++{
++    if (g_gamePaused.exchange(paused, std::memory_order_acq_rel) == paused)
++        return;
++    std::fprintf(stderr, paused ? "[pause] game paused (quick menu)\n" : "[pause] game resumed\n");
++    if (paused)
++    {
++        spu2AudioSetPaused(true);
++        host_rumble::setPaused(true);
++        if (m_eeScheduler)
++            m_eeScheduler->requestPause(true);
++    }
++    else
++    {
++        if (m_eeScheduler)
++            m_eeScheduler->requestPause(false);
++        host_rumble::setPaused(false);
++        spu2AudioSetPaused(false);
++    }
++}
++
++bool PS2Runtime::isGamePaused() const { return g_gamePaused.load(std::memory_order_acquire); }
++
+ void PS2Runtime::requestStop()
+ {
+     m_stopRequested.store(true, std::memory_order_relaxed);
+@@ -2317,7 +2861,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -5694,7 +7383,7 @@ index e60e0ba..7335327 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2445,8 +2960,47 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2445,8 +2994,100 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -5736,13 +7425,66 @@ index e60e0ba..7335327 100644
 +    }
 +}
 +
++namespace
++{
++    // Testing only: PS2X_PAUSE_TEST=<pause ms>,<every ms> pauses the game for <pause ms> every <every ms>, as the quick
++    // menu will, and logs how long the game took to reach the pause. For the overnight pause soak.
++    void pauseSelfTest(PS2Runtime &rt)
++    {
++        static const std::pair<int, int> cfg = []
++        {
++            const char *v = std::getenv("PS2X_PAUSE_TEST");
++            int on = 0, every = 0;
++            if (v && std::sscanf(v, "%d,%d", &on, &every) == 2 && on > 0 && every > on)
++            {
++                std::fprintf(stderr, "[pause-test] pausing %d ms every %d ms\n", on, every);
++                return std::make_pair(on, every);
++            }
++            return std::make_pair(0, 0);
++        }();
++        if (cfg.first == 0)
++            return;
++        using Clock = std::chrono::steady_clock;
++        static const Clock::time_point s_start = Clock::now();
++        static Clock::time_point s_requested{};
++        static bool s_reported = false;
++        static uint64_t s_count = 0, s_worstMs = 0;
++        const auto now = Clock::now();
++        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - s_start).count();
++        const bool want = ms > cfg.second && (ms % cfg.second) < cfg.first; // first pause after one period
++        if (want && !rt.isGamePaused())
++        {
++            rt.setGamePaused(true);
++            s_requested = now;
++            s_reported = false;
++        }
++        else if (!want && rt.isGamePaused())
++        {
++            if (!s_reported)
++                std::fprintf(stderr, "[pause-test] WARNING: the game never reached the pause in %d ms\n", cfg.first);
++            rt.setGamePaused(false);
++        }
++        if (rt.isGamePaused() && !s_reported && rt.eeScheduler().isPaused())
++        {
++            const auto took = static_cast<uint64_t>(
++                std::chrono::duration_cast<std::chrono::milliseconds>(now - s_requested).count());
++            s_worstMs = std::max(s_worstMs, took);
++            ++s_count;
++            std::fprintf(stderr, "[pause-test] #%llu reached the pause in %llu ms (worst %llu ms)\n",
++                         static_cast<unsigned long long>(s_count), static_cast<unsigned long long>(took),
++                         static_cast<unsigned long long>(s_worstMs));
++            s_reported = true;
++        }
++    }
++}
++
  void PS2Runtime::run()
  {
 +    applyTablePreferences(*this);
      m_stopRequested.store(false, std::memory_order_relaxed);
      ps2_stubs::resetSifState();
      resetIop();
-@@ -2482,6 +3036,7 @@ void PS2Runtime::run()
+@@ -2482,6 +3123,7 @@ void PS2Runtime::run()
              m_gs.setRasterBackend(std::move(backend));
          }
      }
@@ -5750,7 +7492,7 @@ index e60e0ba..7335327 100644
  
      std::thread gameThread([&]()
                             {
-@@ -2539,6 +3094,122 @@ void PS2Runtime::run()
+@@ -2539,6 +3181,122 @@ void PS2Runtime::run()
  
              }
          });
@@ -5873,7 +7615,7 @@ index e60e0ba..7335327 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2549,8 +3220,23 @@ void PS2Runtime::run()
+@@ -2549,8 +3307,23 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());
@@ -5899,11 +7641,15 @@ index e60e0ba..7335327 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2564,7 +3250,14 @@ void PS2Runtime::run()
+@@ -2563,8 +3336,18 @@ void PS2Runtime::run()
+         {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
          }
++        quickmenu::frame(*this); // Beta 2: the quick menu, over the game's picture
          EndDrawing();
 +        ps2PadLatchHostInput();
++        host_rumble::pump(); // Beta 2: vibration
++        pauseSelfTest(*this); // Beta 2: PS2X_PAUSE_TEST (testing only)
  
 +        if (ps2WarmupSeconds() > 0.0 && GetTime() >= ps2WarmupSeconds())
 +        {
@@ -5914,6 +7660,14 @@ index e60e0ba..7335327 100644
          if (WindowShouldClose())
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
+@@ -2578,6 +3361,7 @@ void PS2Runtime::run()
+     {
+         gameThread.join();
+     }
++    host_rumble::shutdown();
+ 
+     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+     {
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index a3280a8..8d3715d 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
@@ -13777,6 +15531,38 @@ index 0000000..ed958e4
 +    static int prog(VU1Interpreter &vu, const AotArgs &a);
 +};
 +} // namespace vu1aot
+diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
+index d632faa..bd00e67 100644
+--- a/ps2xTest/CMakeLists.txt
++++ b/ps2xTest/CMakeLists.txt
+@@ -27,6 +27,7 @@ add_library(ps2_test_lib STATIC
+     src/pad_input_tests.cpp
+     src/ps2_runtime_io_tests.cpp
+     src/ps2_runtime_kernel_tests.cpp
++    src/ps2_pause_tests.cpp
+     src/ps2_runtime_interrupt_tests.cpp
+     src/ps2_memory_tests.cpp
+     src/ps2_vu1_tests.cpp
+diff --git a/ps2xTest/src/main.cpp b/ps2xTest/src/main.cpp
+index 5274e0c..8290e32 100644
+--- a/ps2xTest/src/main.cpp
++++ b/ps2xTest/src/main.cpp
+@@ -8,6 +8,7 @@ void register_elf_analyzer_tests();
+ void register_pad_input_tests();
+ void register_ps2_runtime_io_tests();
+ void register_ps2_runtime_kernel_tests();
++void register_ps2_pause_tests();
+ void register_ps2_runtime_interrupt_tests();
+ void register_ps2_memory_tests();
+ void register_ps2_vu1_tests();
+@@ -32,6 +33,7 @@ int main()
+     register_pad_input_tests();
+     register_ps2_runtime_io_tests();
+     register_ps2_runtime_kernel_tests();
++    register_ps2_pause_tests();
+     register_ps2_runtime_interrupt_tests();
+     register_ps2_memory_tests();
+     register_ps2_vu1_tests();
 diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
 index 2167956..2f96607 100644
 --- a/ps2xTest/src/ps2_memory_tests.cpp
@@ -13868,3 +15654,136 @@ index 2167956..2f96607 100644
  
              mem.processPendingTransfers();
  
+diff --git a/ps2xTest/src/ps2_pause_tests.cpp b/ps2xTest/src/ps2_pause_tests.cpp
+new file mode 100644
+index 0000000..90d0d15
+--- /dev/null
++++ b/ps2xTest/src/ps2_pause_tests.cpp
+@@ -0,0 +1,127 @@
++// Beta 2 quick menu: the game pauses at a checkpoint and resumes where it was.
++#include "MiniTest.h"
++#include "ps2_runtime.h"
++#include "ps2_runtime_macros.h"
++#include "ps2_syscalls.h"
++#include "runtime/ee_scheduler.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstring>
++#include <thread>
++#include <vector>
++
++using namespace ps2_syscalls;
++
++namespace
++{
++    constexpr uint32_t K_SPIN = 0x00300000u;
++    constexpr uint32_t K_SLEEPER = 0x00300100u;
++    std::atomic<uint64_t> gSpinCount{0};
++
++    // Busy guest code: one step per dispatch, then back to the scheduler at the same pc (as generated code does when
++    // a checkpoint is due).
++    void pauseSpin(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        gSpinCount.fetch_add(1, std::memory_order_relaxed);
++        ctx->pc = K_SPIN;
++    }
++
++    // Idle guest: sleeps forever, so the scheduler waits in waitForEvent().
++    void pauseSleeper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        SleepThread(rdram, ctx, runtime);
++    }
++
++    template <typename Pred>
++    bool waitFor(Pred pred, int ms)
++    {
++        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
++        while (!pred())
++        {
++            if (std::chrono::steady_clock::now() > until)
++                return false;
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        }
++        return true;
++    }
++
++    struct Env
++    {
++        std::vector<uint8_t> rdram;
++        R5900Context ctx{};
++        PS2Runtime runtime;
++        Env() : rdram(PS2_RAM_SIZE, 0) { std::memset(&ctx, 0, sizeof(ctx)); }
++    };
++}
++
++void register_ps2_pause_tests()
++{
++    MiniTest::Case("Beta2Pause", [](TestCase &tc)
++    {
++        tc.Run("busy guest code stops at a checkpoint and resumes", [](TestCase &t)
++        {
++            Env env;
++            env.runtime.registerFunction(K_SPIN, pauseSpin);
++            env.ctx.pc = K_SPIN;
++            gSpinCount = 0;
++            EeScheduler &s = env.runtime.eeScheduler();
++            std::thread exec([&] { s.reset(env.rdram.data(), env.ctx); s.run(); });
++
++            t.IsTrue(waitFor([] { return gSpinCount.load() > 1000; }, 5000), "guest code should run");
++            const auto asked = std::chrono::steady_clock::now();
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 1000), "the executor should reach the pause");
++            const auto tookMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked).count();
++            t.IsTrue(tookMs < 100, "the pause should apply within 100 ms");
++            const uint64_t atPause = gSpinCount.load();
++            std::this_thread::sleep_for(std::chrono::milliseconds(100));
++            t.Equals(gSpinCount.load(), atPause, "no guest code may run while paused");
++
++            s.requestPause(false);
++            t.IsTrue(waitFor([&] { return gSpinCount.load() > atPause + 1000; }, 5000), "guest code should resume");
++            t.IsTrue(!s.isPaused(), "isPaused() should clear on resume");
++
++            // Pause again, then quit while paused: the pause wait must wake on stop.
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 1000), "second pause");
++            env.runtime.requestStop();
++            exec.join();
++            t.IsTrue(true, "stop while paused should end run()");
++        });
++
++        tc.Run("an idle game (waiting for an event) pauses at once", [](TestCase &t)
++        {
++            Env env;
++            env.runtime.registerFunction(K_SLEEPER, pauseSleeper);
++            env.ctx.pc = K_SLEEPER;
++            EeScheduler &s = env.runtime.eeScheduler();
++            std::thread exec([&] { s.reset(env.rdram.data(), env.ctx); s.run(); });
++            std::this_thread::sleep_for(std::chrono::milliseconds(50)); // let it go idle
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 500), "the idle executor should wake and pause");
++            s.requestPause(false);
++            t.IsTrue(waitFor([&] { return !s.isPaused(); }, 500), "and resume");
++            env.runtime.requestStop();
++            exec.join();
++        });
++
++        tc.Run("pausing twice or resuming when not paused is harmless", [](TestCase &t)
++        {
++            Env env;
++            env.runtime.registerFunction(K_SPIN, pauseSpin);
++            env.ctx.pc = K_SPIN;
++            EeScheduler &s = env.runtime.eeScheduler();
++            s.requestPause(false); // before run(): nothing happens
++            std::thread exec([&] { s.reset(env.rdram.data(), env.ctx); s.run(); });
++            s.requestPause(true);
++            s.requestPause(true);
++            t.IsTrue(waitFor([&] { return s.isPaused(); }, 1000), "paused");
++            s.requestPause(false);
++            s.requestPause(false);
++            t.IsTrue(waitFor([&] { return !s.isPaused(); }, 1000), "resumed");
++            env.runtime.requestStop();
++            exec.join();
++        });
++    });
++}

@@ -7,13 +7,26 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <mutex>
 
 namespace gs_options
 {
+    namespace
+    {
+        std::mutex g_liveMutex;
+        Values g_live;       // what the player has now (starts as settings.txt)
+        bool g_livePending = false;
+    }
+
     // Call in open(), after the upscale block and before EmuConfig.GS = config / GSopen().
     void applyFromEnv(Pcsx2Config::GSOptions &config)
     {
         const Values v = read([](const char *n) { return std::getenv(n); });
+        {
+            std::lock_guard<std::mutex> lock(g_liveMutex);
+            g_live = v;
+        }
         config.FXAA = v.fxaa;
         config.CASMode = v.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled; // never SharpenAndResize: costs speed
         config.CAS_Sharpness = static_cast<u8>(v.sharpenStrength);
@@ -49,5 +62,44 @@ namespace gs_options
         GSTexture *tex = current;
         g_gs_device->CAS(tex, srcRect, srcUv, drawRect, true); // leaves tex unchanged if it fails
         return tex;
+    }
+
+    void liveSet(const char *key, const char *value)
+    {
+        if (!key || !value)
+            return;
+        const int n = std::atoi(value);
+        const bool on = std::strcmp(value, "on") == 0;
+        std::lock_guard<std::mutex> lock(g_liveMutex);
+        if (std::strcmp(key, "fxaa") == 0) g_live.fxaa = on;
+        else if (std::strcmp(key, "sharpen") == 0) g_live.sharpen = on;
+        else if (std::strcmp(key, "sharpen_strength") == 0) g_live.sharpenStrength = n;
+        else if (std::strcmp(key, "brightness") == 0) g_live.brightness = n;
+        else if (std::strcmp(key, "contrast") == 0) g_live.contrast = n;
+        else if (std::strcmp(key, "saturation") == 0) g_live.saturation = n;
+        else if (std::strcmp(key, "gamma") == 0) g_live.gamma = n;
+        else return;
+        g_livePending = true;
+    }
+
+    void applyPendingLive()
+    {
+        Values v;
+        {
+            std::lock_guard<std::mutex> lock(g_liveMutex);
+            if (!g_livePending)
+                return;
+            g_livePending = false;
+            v = g_live;
+        }
+        GSConfig.FXAA = v.fxaa;
+        GSConfig.CASMode = v.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled;
+        GSConfig.CAS_Sharpness = static_cast<u8>(v.sharpenStrength);
+        GSConfig.ShadeBoost = v.shadeBoost();
+        GSConfig.ShadeBoost_Brightness = static_cast<u8>(v.brightness);
+        GSConfig.ShadeBoost_Contrast = static_cast<u8>(v.contrast);
+        GSConfig.ShadeBoost_Saturation = static_cast<u8>(v.saturation);
+        GSConfig.ShadeBoost_Gamma = static_cast<u8>(v.gamma);
+        std::fprintf(stderr, "[pcsx2gs] player graphics (quick menu): %s\n", describe(v).c_str());
     }
 }

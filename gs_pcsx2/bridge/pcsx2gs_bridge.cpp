@@ -2,6 +2,12 @@
 #include <cstdlib>
 #include "pcsx2gs_bridge.h"
 #include "gs_options_pcsx2.h"
+namespace quickmenu // ps2xRuntime src/lib/host/quickmenu_ui.h (not on this library's include path)
+{
+    using GraphicsHook = void (*)(const char *key, const char *value);
+    // Weak: the renderer's own test programs link without the runtime, where this doesn't exist.
+    __attribute__((weak)) void setGraphicsHook(GraphicsHook hook);
+}
 #include "Config.h"
 #include "GS/GS.h"
 #include "GS/GSPerfMon.h"
@@ -110,6 +116,8 @@ namespace pcsx2gs
                          config.UpscaleMultiplier, fix ? "on" : "off (PS2X_GS_GAMEFIX=0)");
         }
         gs_options::applyFromEnv(config); // Beta 2: the player's FXAA, sharpening and colours
+        if (&quickmenu::setGraphicsHook != nullptr)
+            quickmenu::setGraphicsHook(&gs_options::liveSet); // Beta 2: and changes from the quick menu
         config.DisableShaderCache = options.cacheDir.empty();
         EmuConfig.GS = config;
         const auto openT0 = std::chrono::steady_clock::now();
@@ -694,6 +702,7 @@ namespace pcsx2gs
     {
         if (!g_open || !g_gs_device)
             return false;
+        gs_options::applyPendingLive(); // Beta 2 quick menu: graphics changes, on this (the renderer's) thread
         // 1. Start copying this frame (same steps as PCSX2's screenshot: stretch into a colour target, then download).
         if (GSTexture *const current = gs_options::sharpenForDownload(g_gs_device->GetCurrent()))
         {

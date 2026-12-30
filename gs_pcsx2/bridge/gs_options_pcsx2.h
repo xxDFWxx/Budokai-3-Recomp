@@ -12,4 +12,9 @@ namespace gs_options
 {
     void applyFromEnv(Pcsx2Config::GSOptions &config);
     GSTexture *sharpenForDownload(GSTexture *current);
+
+    // Beta 2 quick menu: liveSet() is the hook the menu calls (render thread) with a settings.txt key and value;
+    // applyPendingLive() copies the result into GSConfig on the renderer's thread, at the top of readFrameAsync().
+    void liveSet(const char *key, const char *value);
+    void applyPendingLive();
 }
