@@ -18,8 +18,8 @@ body:
       options:
         - alpha-1
         - alpha-2
-        - beta-1.1
         - beta-1
+        - beta-1.1
         - Other (say which below)
     validations:
       required: true
