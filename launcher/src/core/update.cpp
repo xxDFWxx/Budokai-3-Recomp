@@ -233,6 +233,13 @@ bool archive_paths_safe(const std::vector<std::string>& entries, std::string* to
     return true;
 }
 
+static bool same_contents(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (fs::is_symlink(b, ec) || !fs::is_regular_file(b, ec) || fs::file_size(a, ec) != fs::file_size(b, ec) || ec) return false;
+    const auto x = sha256_file(a), y = sha256_file(b);
+    return x && y && *x == *y;
+}
+
 bool apply_update(const fs::path& archive, const fs::path& program_dir, std::string* err) {
     auto fail = [&](const std::string& m) { if (err) *err = m; return false; };
     std::string listing;
@@ -254,6 +261,9 @@ bool apply_update(const fs::path& archive, const fs::path& program_dir, std::str
         const fs::path rel = fs::relative(it->path(), src, ec);
         const fs::path dst = program_dir / rel;
         if (it->is_directory()) { fs::create_directories(dst, ec); continue; }
+        // A file that didn't change is left alone, so it keeps its date: the game's build compiles some of these files, and
+        // a new date would make it compile them again.
+        if (same_contents(it->path(), dst)) { fs::permissions(dst, fs::status(it->path()).permissions(), ec); continue; }
         if (fs::exists(dst, ec) && !fs::is_directory(dst, ec)) fs::remove(dst, ec);
         fs::copy_file(it->path(), dst, fs::copy_options::overwrite_existing, ec);
         if (ec) return fail("Couldn't replace " + rel.string() + ": " + ec.message() +

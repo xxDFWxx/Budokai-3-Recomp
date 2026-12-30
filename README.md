@@ -2,7 +2,7 @@
 
 An unofficial native port of **Dragon Ball Z: Budokai 3** (PlayStation 2) for **Linux and the Steam Deck**, built with [PS2Recomp](https://github.com/ran-j/PS2Recomp) static recompilation.
 
-> **Beta 1.** It plays well on the Steam Deck, and it now installs with a launcher: no terminal, no container. Expect some rough edges, and see [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before reporting a bug. **Testers wanted**, especially on Steam Deck OLED and other Linux PCs.
+> **Beta 1.1.** It plays well on the Steam Deck, and it now installs with a launcher: no terminal, no container. Expect some rough edges, and see [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before reporting a bug. **Testers wanted**, especially on Steam Deck OLED and other Linux PCs.
 
 **This repository contains no game code, assets or data. You need your own legally obtained copy of the game.**
 
@@ -40,14 +40,14 @@ The launcher checks your copy and tells you clearly if it isn't a supported vers
 
 **Steam Deck:** the full steps are in [docs/INSTALL-STEAMDECK.md](docs/INSTALL-STEAMDECK.md). In short, in Desktop Mode:
 
-1. From this repository's **Releases** page, download **`budokai3-recomp-beta-1.tar.xz`** (not "Source code").
+1. From this repository's **Releases** page, download **`budokai3-recomp-beta-1.1.tar.xz`** (not "Source code").
 2. Extract it somewhere permanent, such as your home folder. You get a folder called `budokai3-recomp`.
 3. Put your disc image in Downloads or on the SD card.
 4. Double-click **`budokai3-launcher`** in that folder and follow the screens: it finds your disc image, checks it, asks two picture questions, builds the game, and adds it to Steam.
 
 Your disc image is only read, never changed. If setup is interrupted (power, sleep), start the launcher again and choose **Resume**: finished parts are kept.
 
-**Coming from the alpha?** Install Beta 1 as above. When it finishes, the launcher finds your alpha saves and offers to copy them across (the old folder isn't changed). Once you have checked your saves are there in the new version, you can delete the old alpha folder and its distrobox. It also offers to make your old Steam shortcut start this version, so you don't get two.
+**Coming from the alpha?** Install Beta 1.1 as above. When it finishes, the launcher finds your alpha saves and offers to copy them across (the old folder isn't changed). Once you have checked your saves are there in the new version, you can delete the old alpha folder and its distrobox. It also offers to make your old Steam shortcut start this version, so you don't get two.
 
 **Every start after that** goes straight into the game. **Hold Select (or B) while it starts** to open the launcher's start screen: settings, updates, save backups, and help and logs.
 
@@ -85,7 +85,7 @@ Check [KNOWN-ISSUES.md](KNOWN-ISSUES.md) first. Then:
 - **This project never asks you to download a game.** You make the disc image from your own disc. Sites offering game downloads are a common source of malware.
 - **There is no Windows version yet.** Any `.exe` claiming to be this port is fake.
 - **The launcher never asks for your Steam, GitHub or other account details, or a password.**
-- Each release comes with a `.sha256` checksum file next to the download. The launcher checks updates against it automatically; to check a download by hand, run `sha256sum -c budokai3-recomp-beta-1.tar.xz.sha256` in the folder you downloaded it to.
+- Each release comes with a `.sha256` checksum file next to the download. The launcher checks updates against it automatically; to check a download by hand, run `sha256sum -c budokai3-recomp-beta-1.1.tar.xz.sha256` in the folder you downloaded it to.
 
 ## Legal
 
