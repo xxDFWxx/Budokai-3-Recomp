@@ -133,13 +133,32 @@ if [ -f "$STATE" ]; then
         info "saves backed up to $b"
     fi
 else info "first install"; fi
-# A newer patch cannot go on top of an older one: take the old one off first, using the copy kept in work/.
+# A newer patch cannot go on top of an older one: take the old one off first, using the copy kept in work/, and put the new one on.
+# That rewrites every patched file, so files that end up with the same contents get their old dates back: the build then compiles
+# only what really changed (Beta 1 compiled nearly everything again). The dates come from the tree as it was just before this
+# update, and only files that are byte for byte the same get them, so a changed file is always compiled.
 swap_patch() { # swap_patch TREE NEW_PATCH KEPT_COPY
     local tree=$1 new=$2 kept=$3
     [ -d "$tree/.git" ] || return 0
     if git -C "$tree" apply --reverse --check "$new" 2>/dev/null; then return 0; fi    # already this version
     if git -C "$tree" apply --check "$new" 2>/dev/null; then return 0; fi              # nothing applied yet
-    if [ -f "$kept" ] && git -C "$tree" apply --reverse "$kept" 2>/dev/null; then info "old patches taken off ${tree##*/}"; return 0; fi
+    local before="$WORK/before-update" f same=0 all=0
+    rm -rf "${before:?}"                                     # never use a copy left by an update that was interrupted
+    if [ -f "$kept" ] && git -C "$tree" apply --reverse --check "$kept" 2>/dev/null; then
+        while IFS= read -r -d '' f; do
+            [ -f "$tree/$f" ] || continue
+            mkdir -p "$before/$(dirname "$f")"; cp -p "$tree/$f" "$before/$f"
+        done < <(git -C "$tree" apply --numstat -z "$kept" | cut -z -f3-)
+        if git -C "$tree" apply --reverse "$kept" 2>/dev/null && git -C "$tree" apply "$new" 2>/dev/null; then
+            while IFS= read -r -d '' f; do
+                all=$((all + 1))
+                if cmp -s "$before/$f" "$tree/$f"; then touch -r "$before/$f" "$tree/$f"; same=$((same + 1)); fi
+            done < <(cd "$before" && find . -type f -print0)
+            rm -rf "${before:?}"
+            info "patches updated in ${tree##*/}: $same of $all patched files are unchanged"; return 0
+        fi
+        rm -rf "${before:?}"
+    fi
     info "${tree##*/} cannot be updated in place: it is downloaded again (your game and saves are not touched)"
     rm -rf "${tree:?}"
 }

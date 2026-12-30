@@ -1,6 +1,7 @@
 // Tests for the launcher's core (no window, no game files). Run: ./b3launcher_tests
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -330,6 +331,54 @@ static void test_child_env() {
     unsetenv("LD_LIBRARY_PATH");
 }
 
+// An update keeps the dates of files whose contents didn't change, so the build after it compiles only what changed.
+static void test_update_dates(const fs::path& tmp) {
+    std::string err, out;
+    auto put = [](const fs::path& p, const std::string& s) { fs::create_directories(p.parent_path()); std::ofstream(p) << s; };
+    const auto old_date = fs::file_time_type::clock::now() - std::chrono::hours(48);
+    // 1. The program folder (apply_update).
+    const fs::path prog = tmp / "prog", pack = tmp / "pack" / "budokai3-recomp";
+    for (const char* f : {"install-engine.sh", "setup.sh", "budokai3-launcher", "gs/same.cpp"}) { put(prog / f, "same"); put(pack / f, "same"); }
+    put(prog / "VERSION", "beta-1\n");  put(pack / "VERSION", "beta-1.1\n");
+    put(prog / "gs/changed.cpp", "one"); put(pack / "gs/changed.cpp", "two");   // same size, other contents
+    put(pack / "gs/new.cpp", "new");     put(prog / "mine.txt", "not in the archive");
+    for (const auto& e : fs::recursive_directory_iterator(prog)) if (e.is_regular_file()) fs::last_write_time(e.path(), old_date);
+    fs::permissions(pack / "setup.sh", fs::perms::owner_all);
+    CHECK(run_and_wait({"tar", "-C", (tmp / "pack").string(), "-cf", (tmp / "u.tar").string(), "budokai3-recomp"}) == 0);
+    CHECK(apply_update(tmp / "u.tar", prog, &err));
+    const auto kept = fs::last_write_time(prog / "mine.txt");
+    CHECK(fs::last_write_time(prog / "gs/same.cpp") == kept);
+    CHECK(fs::last_write_time(prog / "gs/changed.cpp") > kept && read_file(prog / "gs/changed.cpp").value_or("") == "two");
+    CHECK(read_file(prog / "VERSION").value_or("") == "beta-1.1\n" && fs::exists(prog / "gs/new.cpp"));
+    CHECK((fs::status(prog / "setup.sh").permissions() & fs::perms::owner_exec) != fs::perms::none);  // the new permissions still count
+    // 2. The patched source tree: install-engine.sh's own swap_patch, taken out of the script.
+    const std::string engine = std::string(B3L_REPO_DIR) + "/install-engine.sh";
+    const std::string script = R"sh(set -euo pipefail
+W="$1"; WORK="$W/work"; T="$WORK/tree"; mkdir -p "$T/d"; info() { echo "$*"; }
+eval "$(sed -n '/^swap_patch() {/,/^}/p' "$2")"
+g() { git -C "$T" -c user.name=t -c user.email=t -c core.autocrlf=false "$@"; }
+g init -q; for f in same changed back later 'd/with space'; do echo base > "$T/$f"; done; g add -A; g commit -qm base
+make() { git -C "$T" add -AN .; git -C "$T" diff > "$1"; git -C "$T" reset -q; git -C "$T" checkout -q -- .; rm -f "$T/added"; }
+echo v2 > "$T/same"; echo v2 > "$T/d/with space"; echo v2 > "$T/changed"; echo v2 > "$T/later"; echo v1 > "$T/added"; make "$W/new.diff"
+echo v2 > "$T/same"; echo v2 > "$T/d/with space"; echo v1 > "$T/changed"; echo v1 > "$T/back"; echo v1 > "$T/added"; make "$W/old.diff"
+git -C "$T" apply "$W/old.diff"; find "$T" -name .git -prune -o -type f -exec touch -d '2 days ago' {} +
+touch -d '1 day ago' "$W/mark"
+mkdir -p "$WORK/before-update"; echo junk > "$WORK/before-update/later"      # left by an interrupted update: must not be used
+swap_patch "$T" "$W/new.diff" "$W/old.diff"
+for f in same 'd/with space' added changed back later; do [ "$T/$f" -nt "$W/mark" ] && n=new || n=old; echo "$f $(cat "$T/$f") $n"; done
+[ ! -e "$WORK/before-update" ] && git -C "$T" apply --reverse --check "$W/new.diff" && echo clean
+swap_patch "$T" "$W/new.diff" "$W/new.diff"; [ "$T/same" -nt "$W/mark" ] && echo touched || echo untouched
+rm "$T/later"; echo other > "$T/later"; swap_patch "$T" "$W/old.diff" "$W/new.diff"; [ -e "$T" ] && echo there || echo gone
+)sh";
+    fs::create_directories(tmp / "swap");
+    CHECK(run_and_wait({"bash", "-c", script, "swap", (tmp / "swap").string(), engine}, &out) == 0);
+    const std::string want = "patches updated in tree: 3 of 5 patched files are unchanged\n"
+        "same v2 old\nd/with space v2 old\nadded v1 old\nchanged v2 new\nback base new\nlater v2 new\nclean\nuntouched\n"
+        "tree cannot be updated in place: it is downloaded again (your game and saves are not touched)\ngone\n";
+    CHECK(out == want);
+    if (out != want) std::printf("--- got\n%s--- wanted\n%s", out.c_str(), want.c_str());
+}
+
 int main() {
     char tmpl[] = "/tmp/b3launcher-test-XXXXXX";
     const fs::path tmp = mkdtemp(tmpl);
@@ -342,6 +391,7 @@ int main() {
     test_saves_and_paths(tmp);
     test_shortcuts(tmp);
     test_child_env();
+    test_update_dates(tmp);
     std::error_code ec;
     fs::remove_all(tmp, ec);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

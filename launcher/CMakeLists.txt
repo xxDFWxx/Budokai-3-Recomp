@@ -20,6 +20,7 @@ target_compile_options(b3core PRIVATE -Wall -Wextra)
 if(B3L_BUILD_TESTS)
     add_executable(b3launcher_tests tests/test_core.cpp)
     target_link_libraries(b3launcher_tests PRIVATE b3core)
+    target_compile_definitions(b3launcher_tests PRIVATE B3L_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")  # test_update_dates runs its install-engine.sh
 endif()
 
 if(B3L_BUILD_APP)

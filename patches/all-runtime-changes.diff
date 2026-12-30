@@ -1287,6 +1287,122 @@ index 3949178..3595e6d 100644
  
              uint32_t count = 0;
              constexpr uint32_t kTimeout = 0x1000000;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index 6eaafc7..f6f00e8 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1,5 +1,14 @@
+ #include <algorithm>
+ #include <cctype>
++#include <condition_variable>
++#include <cstdio>
++#include <cstdlib>
++#include <fcntl.h>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <unistd.h>
++#include <vector>
+ 
+ namespace
+ {
+@@ -399,6 +408,88 @@ namespace
+         return true;
+     }
+ 
++    // Movie read-ahead: a background thread reads the next few MB of the movie, in small steps, so the game thread
++    // finds them in memory instead of waiting for storage. Needed because readHostRange opens the file anew for every
++    // read, which resets the system's own read-ahead. What it reads is thrown away here (the system keeps the file's
++    // pages), so the data the game gets is the same either way. Movies (.SFD) only: asking the system to load ahead for
++    // every file, from the game thread, made fights on an SD card worse.
++    // PS2X_DISC_AHEAD = MB to stay ahead (default 8, 0 = off).
++    class MovieReadAhead
++    {
++    public:
++        // The game is about to read [offset, offset + bytes) of path.
++        static void onRead(const std::filesystem::path &path, uint64_t offset, size_t bytes)
++        {
++            static const uint64_t s_ahead = [] {
++                const char *e = std::getenv("PS2X_DISC_AHEAD");
++                const long mb = e && *e ? std::atol(e) : 8;
++                return static_cast<uint64_t>(mb < 0 ? 0 : mb > 64 ? 64 : mb) << 20;
++            }();
++            if (s_ahead == 0 || toLowerAscii(path.extension().string()) != ".sfd")
++                return;
++            static MovieReadAhead *const s_reader = new MovieReadAhead(); // never destroyed: its thread runs until exit
++            s_reader->request(path.native(), offset + bytes, s_ahead);
++        }
++
++    private:
++        static constexpr size_t kStep = 256u * 1024u;
++        std::mutex m_mutex;
++        std::condition_variable m_wake;
++        std::string m_path;
++        uint64_t m_at = 0;    // read up to here
++        uint64_t m_until = 0; // read this far
++        bool m_newFile = false;
++
++        MovieReadAhead() { std::thread([this] { run(); }).detach(); }
++
++        void request(const std::string &path, uint64_t end, uint64_t ahead)
++        {
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (path != m_path)
++                {
++                    m_path = path;
++                    m_newFile = true;
++                    m_at = end;
++                }
++                else if (end > m_at || m_at > end + ahead + kStep) // the game overtook us, or jumped back
++                    m_at = end;
++                m_until = end + ahead;
++            }
++            m_wake.notify_one();
++        }
++
++        void run()
++        {
++            std::vector<char> scratch(kStep);
++            int fd = -1;
++            std::unique_lock<std::mutex> lock(m_mutex);
++            for (;;)
++            {
++                m_wake.wait(lock, [this] { return m_newFile || m_at < m_until; });
++                const bool open = m_newFile;
++                const std::string path = open ? m_path : std::string();
++                const uint64_t at = m_at;
++                m_newFile = false;
++                lock.unlock();
++                if (open)
++                {
++                    if (fd >= 0)
++                        ::close(fd);
++                    fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
++                }
++                const ssize_t got = fd >= 0 ? ::pread(fd, scratch.data(), scratch.size(), static_cast<off_t>(at)) : -1;
++                lock.lock();
++                if (m_newFile || m_at != at)
++                    continue; // the game moved on meanwhile
++                if (got <= 0)
++                    m_at = m_until; // end of the file, or unreadable: nothing to do until the next request
++                else
++                    m_at = at + static_cast<uint64_t>(got);
++            }
++        }
++    };
++
+     bool readHostRange(const std::filesystem::path &path, uint64_t offsetBytes, uint8_t *dst, size_t byteCount)
+     {
+         if (!dst)
+@@ -412,6 +503,7 @@ namespace
+             return true;
+         }
+ 
++        MovieReadAhead::onRead(path, offsetBytes, byteCount);
+         std::memset(dst, 0, byteCount);
+         std::ifstream file(path, std::ios::binary);
+         if (!file.is_open())
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
 index 743ede1..4840291 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
@@ -2930,6 +3046,165 @@ index c0507c7..2acd51d 100644
      m_queue.clear();
  }
  
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+index 70af41d..7794dc5 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -9,6 +9,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <string>
+ 
+ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size_t maxLatencyFrames, size_t targetLatencyFrames)
+     : m_samples((capacityFrames + 1u) * 2u),
+@@ -19,6 +20,23 @@ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size
+ {
+ }
+ 
++void Spu2FrameRing::setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept
++{
++    m_twoStage = true;
++    m_deadBand = deadBand;
++    m_gentleDev = gentleDev;
++    m_knee = knee;
++    m_strongDev = strongDev;
++    if (fillFirst && m_targetLatency != 0u)
++        m_prebuffer = m_targetLatency;
++}
++
++void Spu2FrameRing::takeRateExtremes(double *lowest, double *highest) noexcept
++{
++    *lowest = m_rateLow.exchange(1.0, std::memory_order_relaxed);
++    *highest = m_rateHigh.exchange(1.0, std::memory_order_relaxed);
++}
++
+ size_t Spu2FrameRing::available() const noexcept
+ {
+     const size_t write = m_writeIndex.load(std::memory_order_acquire);
+@@ -72,9 +90,23 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+         constexpr double kMaxDeviation = 0.05;
+         const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
+                                  static_cast<double>(m_targetLatency);
+-        if (deviation > kDeadBand || deviation < -kDeadBand)
++        if (m_twoStage)
++        {
++            const double a = std::fabs(deviation), sign = deviation < 0.0 ? -1.0 : 1.0;
++            if (a > m_deadBand)
++            {
++                const double gentle = std::min(a - m_deadBand, m_knee - m_deadBand) / (m_knee - m_deadBand) * m_gentleDev;
++                const double strong = a > m_knee ? std::min((a - m_knee) / (1.0 - m_knee), 1.0) * (m_strongDev - m_gentleDev) : 0.0;
++                ratio = 1.0 + sign * (gentle + strong);
++            }
++        }
++        else if (deviation > kDeadBand || deviation < -kDeadBand)
+             ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
+     }
++    if (ratio < m_rateLow.load(std::memory_order_relaxed))
++        m_rateLow.store(ratio, std::memory_order_relaxed);
++    if (ratio > m_rateHigh.load(std::memory_order_relaxed))
++        m_rateHigh.store(ratio, std::memory_order_relaxed);
+ 
+     size_t produced = 0u;
+     double phase = (ratio == 1.0) ? 0.0 : m_phase;
+@@ -155,15 +187,57 @@ uint64_t spu2AudioUnderruns()
+     return ring ? ring->underruns() : 0u;
+ }
+ 
++void spu2AudioTakeRateExtremes(double *lowest, double *highest)
++{
++    *lowest = *highest = 1.0;
++    if (Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire))
++        ring->takeRateExtremes(lowest, highest);
++}
++
+ uint64_t spu2AudioLatencyDroppedFrames()
+ {
+     const Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire);
+     return ring ? ring->latencyDroppedFrames() : 0u;
+ }
+ 
++namespace
++{
++    // PS2X_AUDIO_SYNC: "smooth200" (default since Beta 1.1), "smooth150" (two-stage catch-up, filled before playing, 200
++    // or 150 ms of queued sound) or "classic" (as in Beta 1: 100 ms). Chosen from a simulation of frame dips and clock drift; see
++    // beta2/audio/README.md on the beta2-prep branch. Sizes stay within the ring (250 ms) except smooth200, which needs a bigger ring.
++    struct AudioSync
++    {
++        size_t ring, prebuffer, maxLatency, target;
++        bool twoStage;
++    };
++    AudioSync audioSyncFromEnv()
++    {
++        const char *e = std::getenv("PS2X_AUDIO_SYNC");
++        const std::string v = e ? e : "";
++        if (v == "classic")
++            return {kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames, false};
++        if (v == "smooth150")
++            return {kSpu2SampleRate * 2u / 5u, kSpu2SampleRate * 3u / 20u, kSpu2SampleRate * 3u / 10u, kSpu2SampleRate * 3u / 20u, true};
++        if (!v.empty() && v != "smooth200")
++            std::fprintf(stderr, "[audio] PS2X_AUDIO_SYNC=%s is not smooth200, smooth150 or classic: using smooth200\n", v.c_str());
++        return {kSpu2SampleRate / 2u, kSpu2SampleRate / 5u, kSpu2SampleRate * 2u / 5u, kSpu2SampleRate / 5u, true};
++    }
++    // Applies the two-stage catch-up if chosen, and logs the choice. Returns whether it was applied.
++    bool applyAudioSync(Spu2FrameRing &ring, const AudioSync &s)
++    {
++        if (s.twoStage)
++            ring.setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++        std::fprintf(stderr, "[audio] sync %s: target %zu ms, ring %zu ms\n", s.twoStage ? "two-stage" : "classic",
++                     s.target * 1000u / kSpu2SampleRate, s.ring * 1000u / kSpu2SampleRate);
++        return s.twoStage;
++    }
++}
++
+ struct Spu2AudioOutput::Impl
+ {
+-    Spu2FrameRing ring{kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames};
++    AudioSync sync = audioSyncFromEnv(); // declared before ring: members initialise in this order
++    Spu2FrameRing ring{sync.ring, sync.prebuffer, sync.maxLatency, sync.target};
++    bool twoStage = applyAudioSync(ring, sync);
+     bool started = false;
+     bool unavailable = false;
+ #if !defined(PLATFORM_VITA)
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
+index e6282b5..68a64b7 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.h
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
+@@ -26,6 +26,14 @@ public:
+     // Returns the frames produced.
+     size_t pop(int16_t *out, size_t frames);
+ 
++    // Optional two-stage catch-up. Within +-knee of the target, playback speed moves by at most
++    // gentleDev (brief frame dips stay nearly inaudible); beyond it, it ramps up to strongDev so a drifting emulated
++    // clock is still caught. With fillFirst, playback (re)starts only once the queue reaches the target. Off by default:
++    // the constructor's behaviour (5% within +-10%) is unchanged until this is called.
++    void setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept;
++    // Lowest and highest playback speed used since the last call (1.0 = normal), for the perf log. Resets on read.
++    void takeRateExtremes(double *lowest, double *highest) noexcept;
++
+     [[nodiscard]] size_t available() const noexcept;
+     [[nodiscard]] uint64_t underruns() const noexcept { return m_underruns.load(std::memory_order_relaxed); }
+     [[nodiscard]] uint64_t latencyDroppedFrames() const noexcept { return m_latencyDroppedFrames.load(std::memory_order_relaxed); }
+@@ -37,6 +45,9 @@ private:
+     size_t m_maxLatency;
+     size_t m_targetLatency;
+     double m_phase = 0.0; // fractional read position for resampling
++    bool m_twoStage = false;
++    double m_deadBand = 0.1, m_gentleDev = 0.05, m_knee = 0.0, m_strongDev = 0.05;
++    std::atomic<double> m_rateLow{1.0}, m_rateHigh{1.0};
+     std::atomic<size_t> m_readIndex{0};
+     std::atomic<size_t> m_writeIndex{0};
+     bool m_starving = true;
+@@ -49,6 +60,9 @@ private:
+ uint64_t spu2AudioPushedFrames();
+ uint64_t spu2AudioUnderruns();
+ uint64_t spu2AudioLatencyDroppedFrames();
++// Lowest and highest playback speed of the active ring since the last call (1.0 = normal; 0.95 = 5% slower, lower
++// pitch). For the perf log; resets on read. Both 1.0 when there is no ring.
++void spu2AudioTakeRateExtremes(double *lowest, double *highest);
+ 
+ // Plays SPU2 output through the host audio device.
+ class Spu2AudioOutput
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
 index 113b1b2..f467699 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
