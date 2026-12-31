@@ -1,6 +1,7 @@
 # Beta 2 prep: the quick-menu button logic
 
-Written in chat on 2026-12-25. Not used by the game yet. Implements the decided combo: **hold Select (0.5 s) or press
+Written in chat on 2026-12-25. In the game since 8e2374a (31 Dec): `0001` and `0002` are in
+`patches/all-runtime-changes.diff`, `0003` in `gs_pcsx2`. The reopen fix (1cc0ad3) is only there, not in `0002`. Implements the decided combo: **hold Select (0.5 s) or press
 Select+Start** opens the settings panel, and **a quick tap of Select still reaches the game** ("SELECT : Help").
 
 - `QuickMenuCombo::update(raw, now_ms)` takes the pad's buttons each frame and returns what the game should see, plus
@@ -107,3 +108,14 @@ this repo's `gs_pcsx2/bridge` and needs `0002` in the runtime: without it the ga
    `[pcsx2gs] player graphics (quick menu)`. Restart the game: the values should still be set (settings.txt).
 3. Tap Select in a fight: the game's Help should open as before, with no menu.
 4. Then the player's checkpoint (beta2-plan.md): the quick menu mid-fight on Game Mode.
+
+### Checked on the Deck (31 Dec)
+- In a fight (8e2374a): hold Select opens the menu and pauses; volume and brightness change live and are saved; a tap doesn't
+  open it. On the main menu a tap still opens Help.
+- Reopening (1cc0ad3): volume 90 saved, shown as 90 at the second opening; brightness 55 then added; both in settings.txt;
+  a third opening showed both and put them back. Panel tests 39 of 39.
+- Pause soak (8e2374a), 48 min of movie, loading, save, fights and Dragon Universe flight: 282 pauses, at most 16 ms to pause, no
+  warnings, freezes or crashes. Sound gaps were no more common after a resume than elsewhere.
+- Keyboard tests of a held key need `PS2X_DECK_PAD=1` (the default). `PS2X_QUICKMENU_SHOT` saves a black picture in the
+  game's working folder: test aid only, not fixed.
+- Not checked: Game Mode, and the Deck's own controller path (hidraw).

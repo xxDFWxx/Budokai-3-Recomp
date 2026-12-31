@@ -1,6 +1,6 @@
 # Beta 2 prep: vibration (rumble)
 
-Written in chat on 2026-12-24; **wired into the game in chat on 2026-12-29** (`0001-rumble-wiring.diff`, below). Not in `patches/all-runtime-changes.diff` yet: the Deck folds it in after the 2-minute test.
+Written in chat on 2026-12-24; **wired into the game in chat on 2026-12-29** (`0001-rumble-wiring.diff`, below). In `patches/all-runtime-changes.diff` since 8e2374a (31 Dec).
 
 ## Why this exists
 The game uses raylib on GLFW, and GLFW has no rumble at all. This talks to Linux force feedback directly (`FF_RUMBLE`
@@ -70,6 +70,10 @@ feels (no controller here).
    `player_settings.cpp` and `launcher/src/core/config.h`).
 4. If good: fold the patch into `patches/all-runtime-changes.diff` and record the results here.
 
-Note: the launcher's two Vibration rows are already on beta2-prep. Until the patch is folded in, the game ignores the two
-keys (one "[settings] unknown key" line in the log). If vibration is dropped, remove the rows (two lines in
+Note: the launcher's two Vibration rows are already on beta2-prep. If vibration is dropped, remove the rows (two lines in
 `game_option_rows()` in `launcher/src/core/config.cpp`).
+
+### Checked on the Deck (31 Dec, build 8e2374a)
+- In a 1P vs COM fight the log shows `[rumble] using Microsoft X-Box 360 pad 0 (...)` and both motors following the hits.
+- COM vs COM fights never vibrate: the game skips fighters without a controller. Test with a human player.
+- Not checked: how it feels, and Game Mode (the player's test).
