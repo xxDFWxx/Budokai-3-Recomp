@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace b3qm;
 static int g_pass = 0, g_fail = 0;
@@ -129,6 +130,34 @@ int main()
         CHECK(dup.find("volume = 30\n") == 0 && dup.find("# volume = 20") != std::string::npos);
         CHECK(setSettingsText("", {{"fxaa", "on"}}) == "fxaa = on    # set in the quick menu\n");
         CHECK(setSettingsText("a = 1", {}) == "a = 1\n");
+    }
+    // Opening the menu a second time shows this session's earlier changes (the Deck found it showed start-up values).
+    {
+        const std::vector<std::pair<std::string, std::string>> atStart = {{"volume", "100"}, {"rumble", "on"}, {"brightness", "50"}};
+        Values session;
+        Panel first(valuesNow(atStart, session));
+        first.update(0, t += 20);
+        first.select(rowIndex("volume"));
+        tap(first, kPadLeft, t);
+        tap(first, kPadLeft, t); // 80
+        rememberChanges(first, &session);
+        Panel second(valuesNow(atStart, session));
+        CHECK(second.values().at("volume") == "80");
+        CHECK(second.values().at("brightness") == "50");
+        second.update(0, t += 20);
+        second.select(rowIndex("brightness"));
+        tap(second, kPadRight, t); // 55
+        CHECK(second.changedKeys().size() == 1 && second.changedKeys()[0] == "brightness"); // volume isn't re-saved
+        rememberChanges(second, &session);
+        Panel third(valuesNow(atStart, session));
+        CHECK(third.values().at("volume") == "80" && third.values().at("brightness") == "55");
+        // Changing a value back to the start-up one is remembered too.
+        third.update(0, t += 20);
+        third.select(rowIndex("volume"));
+        tap(third, kPadRight, t);
+        tap(third, kPadRight, t); // 100
+        rememberChanges(third, &session);
+        CHECK(Panel(valuesNow(atStart, session)).values().at("volume") == "100");
     }
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

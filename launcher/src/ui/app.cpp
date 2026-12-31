@@ -491,21 +491,45 @@ void App::draw_pick(bool shape) {
 }
 
 void App::draw_confirm() {
+    // Beta 2: where the build files go can be chosen here too, so a first install doesn't need Settings (which only
+    // exists after installing). Re-check now and then: the choice or the free space may have changed.
+    static int frames = 0;
+    if (frames++ % 120 == 0) {
+        std::error_code ec;
+        fs::create_directories(b3::game_dir(), ec);  // so the free-space checks measure the right drive
+        sys_ = full_system_check(cfg_.build_location);
+    }
     ui_.header("Ready to build", "");
+    const bool same_drive = device_of(b3::work_dir()) == device_of(b3::game_dir());
+    const std::string space_line =
+        same_drive ? "Free space: " + human_size(sys_.free_bytes) + " (needs about " + human_size(sys_.need_bytes) + ")"
+                   : "Free space: " + human_size(free_on(b3::work_dir())) + " on the build drive (needs about " +
+                         human_size(b3::kBuildFilesBytes) + "), " + human_size(free_on(b3::game_dir())) +
+                         " on internal storage (needs about " + human_size(b3::kGameFilesBytes) + ")";
     std::string body = "Disc image: " + disc_.path.string() + "\n" +
                        "Picture: " + pic_.widescreen + ", " + std::to_string(pic_.upscale) + "x\n" +
-                       "Free space: " + human_size(sys_.free_bytes) + " (needs about " + human_size(sys_.need_bytes) + ")\n\n" +
+                       "Build files: " + build_location_label() + "\n" +
+                       space_line + "\n\n" +
                        "This takes 60 to 90 minutes on a Steam Deck. Keep it plugged in. You can leave it running; if it's "
                        "interrupted, it carries on from where it stopped next time.";
     ui_.text_wrapped(body, kMenuX, 170, kMenuW, 28, col::text);
-    std::vector<Ui::Item> items = {{"Start building"}, {"Back"}};
-    auto a = ui_.menu(items, &sel_, kMenuX, 480, 620, 150);
+    std::vector<Ui::Item> items = {{"Start building"},
+                                   {"Choose where the build files go", "", false, true,
+                                    "About 8 GB. The game and your saves stay on internal storage"},
+                                   {"Back"}};
+    auto a = ui_.menu(items, &sel_, kMenuX, 480, 820, 210);
     if (a == Ui::Act::Activate) {
         if (sel_ == 0) {
+            sys_ = full_system_check(cfg_.build_location);
+            if (!sys_.ok) { frames = 0; go(Screen::SystemProblems); return; }
             cfg_.disc_path = disc_.path.string();
             start_install(false);
-        } else go(Screen::PickRes, pic_.upscale - 1);
-    } else if (ui_.in().back) go(Screen::PickRes, pic_.upscale - 1);
+        } else if (sel_ == 1) {
+            frames = 0;
+            build_location_back_ = Screen::Confirm;
+            go(Screen::BuildLocation);
+        } else { frames = 0; go(Screen::PickRes, pic_.upscale - 1); }
+    } else if (ui_.in().back) { frames = 0; go(Screen::PickRes, pic_.upscale - 1); }
     ui_.prompts({{"A", "Select"}, {"B", "Back"}});
 }
 

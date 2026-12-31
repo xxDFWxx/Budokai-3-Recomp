@@ -3615,10 +3615,10 @@ index 0000000..9cfe8ff
 +}  // namespace b3qm
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.cpp b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
 new file mode 100644
-index 0000000..7f7a47c
+index 0000000..a47d7fd
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,261 @@
 +// Beta 2: the in-game quick menu panel (model). See quickmenu_panel.h.
 +#include "quickmenu_panel.h"
 +
@@ -3822,6 +3822,22 @@ index 0000000..7f7a47c
 +        return ev;
 +    }
 +
++    Values valuesNow(const std::vector<std::pair<std::string, std::string>> &atStart, const Values &changedThisSession)
++    {
++        Values v;
++        for (const auto &[k, value] : atStart)
++            v[k] = value;
++        for (const auto &[k, value] : changedThisSession)
++            v[k] = value;
++        return v;
++    }
++
++    void rememberChanges(const Panel &panel, Values *changedThisSession)
++    {
++        for (const std::string &k : panel.changedKeys())
++            (*changedThisSession)[k] = panel.values().at(k);
++    }
++
 +    std::string setSettingsText(const std::string &oldText, const Values &changes)
 +    {
 +        std::vector<std::string> lines;
@@ -3866,10 +3882,10 @@ index 0000000..7f7a47c
 +}
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.h b/ps2xRuntime/src/lib/host/quickmenu_panel.h
 new file mode 100644
-index 0000000..d85ef1a
+index 0000000..3848eec
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/quickmenu_panel.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,107 @@
 +// Beta 2: the in-game quick menu panel (model only: rows, values, buttons, saving). No window code; see quickmenu_ui.cpp
 +// for drawing and the game side. Values use settings.txt's keys and words, so the file, the launcher and the panel agree.
 +#pragma once
@@ -3966,16 +3982,23 @@ index 0000000..d85ef1a
 +        bool m_quitArmed = false;
 +    };
 +
++    // What the menu should show when it opens: the values the game started with, then every change made in the menu
++    // earlier this session on top (later changes win). Without the second part, opening the menu a second time showed
++    // the start-up values again.
++    Values valuesNow(const std::vector<std::pair<std::string, std::string>> &atStart, const Values &changedThisSession);
++    // After the menu closes: remember its changed keys for the next opening.
++    void rememberChanges(const Panel &panel, Values *changedThisSession);
++
 +    // settings.txt with the given keys set: replaces each key's existing line (keeping its comment), or adds a line at
 +    // the end. Other lines, comments and unknown keys stay exactly as they were.
 +    std::string setSettingsText(const std::string &oldText, const Values &changes);
 +}
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_ui.cpp b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
 new file mode 100644
-index 0000000..d1191b8
+index 0000000..dfafefd
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,351 @@
 +// Beta 2: the in-game quick menu (see quickmenu_ui.h).
 +#include "quickmenu_ui.h"
 +
@@ -4042,6 +4065,7 @@ index 0000000..d1191b8
 +
 +        // ---- render-thread state ----
 +        std::unique_ptr<b3qm::Panel> g_panel;
++        b3qm::Values g_changedThisSession; // menu changes so far, so a second opening shows them
 +        Font g_font{};
 +        bool g_fontLoaded = false;
 +        bool g_ownFont = false;
@@ -4149,10 +4173,7 @@ index 0000000..d1191b8
 +
 +        void open(PS2Runtime &rt)
 +        {
-+            b3qm::Values current;
-+            for (const auto &[k, v] : player_settings::valuesInUse())
-+                current[k] = v;
-+            g_panel = std::make_unique<b3qm::Panel>(current);
++            g_panel = std::make_unique<b3qm::Panel>(b3qm::valuesNow(player_settings::valuesInUse(), g_changedThisSession));
 +            loadFont();
 +            rt.setGamePaused(true);
 +            g_open.store(true);
@@ -4162,6 +4183,7 @@ index 0000000..d1191b8
 +        void close(PS2Runtime &rt)
 +        {
 +            save();
++            b3qm::rememberChanges(*g_panel, &g_changedThisSession);
 +            g_panel.reset();
 +            g_open.store(false);
 +            g_closed.store(true); // before resuming, so the pad thread sees it on its first read
