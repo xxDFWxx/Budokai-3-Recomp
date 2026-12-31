@@ -1,7 +1,7 @@
 Beta 2 adds a quick menu inside the game, picture and sound settings, and controller vibration.
 
 Updating from Beta 1.1
-- This update rebuilds the whole game: 60-90 minutes on a Steam Deck. Keep it plugged in.
+- This update rebuilds the game: allow 60-90 minutes on a Steam Deck (33 minutes in our test). Keep it plugged in.
 - Your saves are backed up first. Your saves and settings stay as they are.
 
 New: quick menu

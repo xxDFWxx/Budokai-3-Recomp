@@ -119,3 +119,5 @@ this repo's `gs_pcsx2/bridge` and needs `0002` in the runtime: without it the ga
 - Keyboard tests of a held key need `PS2X_DECK_PAD=1` (the default). `PS2X_QUICKMENU_SHOT` saves a black picture in the
   game's working folder: test aid only, not fixed.
 - Not checked: Game Mode, and the Deck's own controller path (hidraw).
+- Restore defaults (f01e297): volume 90 and brightness 55 saved, then A twice: the log says "defaults restored (6 setting(s) changed)", and settings.txt has
+  volume 100 and brightness 50. Picture shape (4:3) and resolution (1x) go back too, at the next start. Panel tests 49 of 49.
