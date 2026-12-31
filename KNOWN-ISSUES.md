@@ -5,7 +5,7 @@ Things we know about in this beta. If you hit something that isn't listed here, 
 ## Performance
 
 - **First launch:** the opening movie and the first fight may stutter briefly while graphics are prepared for the first time. Later starts are smooth.
-- **Small dips in fights:** most fights begin with a short slowdown, and there can be the odd small dip mid-fight too. They last a few frames at most, and you may hear them as slightly distorted music or sound. The rest of the fight runs at 60. Improving this is the top priority for Beta 2.
+- **Small dips in fights:** most fights begin with a short slowdown, and there can be the odd small dip mid-fight too. They last a few frames at most, and you may hear them as slightly distorted music or sound. The rest of the fight runs at 60. Beta 2 doesn't fix this yet; it is the top priority for a later beta.
 - **Archipelago intro:** the picture can hitch for a moment at the last camera cut before the fight.
 - **Entering the Dragon Universe overworld:** about 10 seconds slightly below 60 (55–58 fps) while the area loads, then a steady 60, widescreen included.
 - **Saving in Dragon Universe:** the game slows down while the green "saving" box is on screen. The save itself is written correctly. Planned for a later beta.
@@ -29,7 +29,9 @@ Things we know about in this beta. If you hit something that isn't listed here, 
 
 - No button rebinding yet.
 - **Steam screenshots (Steam + R1) also press R1 in the game** for a moment, which can trigger a move in a fight. Take screenshots outside fights for now, or change Steam's screenshot shortcut in its controller settings.
-- The Steam Deck's back buttons, trackpads and rumble aren't supported yet. You can map the back buttons through Steam Input.
+- **Vibration on the Steam Deck** is felt through the trackpads, because the Deck has no rumble motors. It is lighter than on a normal controller.
+- The Steam Deck's back buttons and trackpads don't do anything in the game by themselves. You can map the back buttons through Steam Input.
+- **Restore defaults** in the quick menu also puts the picture shape back to 4:3 and the resolution back to 1x at the next start.
 
 ## Platforms and setup
 

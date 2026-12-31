@@ -2,7 +2,7 @@
 
 An unofficial native port of **Dragon Ball Z: Budokai 3** (PlayStation 2) for **Linux and the Steam Deck**, built with [PS2Recomp](https://github.com/ran-j/PS2Recomp) static recompilation.
 
-> **Beta 1.1.** It plays well on the Steam Deck, and it now installs with a launcher: no terminal, no container. Expect some rough edges, and see [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before reporting a bug. **Testers wanted**, especially on Steam Deck OLED and other Linux PCs.
+> **Beta 2.** It plays well on the Steam Deck, and it installs with a launcher: no terminal, no container. Expect some rough edges, and see [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before reporting a bug. **Testers wanted**, especially on Steam Deck OLED and other Linux PCs.
 
 **This repository contains no game code, assets or data. You need your own legally obtained copy of the game.**
 
@@ -18,6 +18,14 @@ What you get today:
 - Steam Deck controls, including both sticks, and launching from Game Mode.
 - Optional resolution scaling and widescreen, filling the whole screen in Game Mode.
 - A launcher that sets everything up, adds the game to Steam, backs up your saves and offers updates (never downloading anything unless you say so).
+
+### New in Beta 2
+
+- **Quick menu:** hold Select for half a second (or press Select + Start) in the game. It pauses the game and lets you change settings, restore the defaults or quit.
+- **Picture settings:** sharpening, smooth edges (FXAA), brightness, contrast, colour strength and gamma.
+- **Volume and sound timing.**
+- **Vibration,** on the Steam Deck (felt through the trackpads) and on other controllers that support it.
+- **Build files on another drive:** the SD card or another Linux-formatted drive. The game and your saves stay on internal storage.
 
 ## Supported versions
 
@@ -40,14 +48,14 @@ The launcher checks your copy and tells you clearly if it isn't a supported vers
 
 **Steam Deck:** the full steps are in [docs/INSTALL-STEAMDECK.md](docs/INSTALL-STEAMDECK.md). In short, in Desktop Mode:
 
-1. From this repository's **Releases** page, download **`budokai3-recomp-beta-1.1.tar.xz`** (not "Source code").
+1. From this repository's **Releases** page, download **`budokai3-recomp-beta-2.tar.xz`** (not "Source code").
 2. Extract it somewhere permanent, such as your home folder. You get a folder called `budokai3-recomp`.
 3. Put your disc image in Downloads or on the SD card.
 4. Double-click **`budokai3-launcher`** in that folder and follow the screens: it finds your disc image, checks it, asks two picture questions, builds the game, and adds it to Steam.
 
 Your disc image is only read, never changed. If setup is interrupted (power, sleep), start the launcher again and choose **Resume**: finished parts are kept.
 
-**Coming from the alpha?** Install Beta 1.1 as above. When it finishes, the launcher finds your alpha saves and offers to copy them across (the old folder isn't changed). Once you have checked your saves are there in the new version, you can delete the old alpha folder and its distrobox. It also offers to make your old Steam shortcut start this version, so you don't get two.
+**Coming from the alpha?** Install Beta 2 as above. When it finishes, the launcher finds your alpha saves and offers to copy them across (the old folder isn't changed). Once you have checked your saves are there in the new version, you can delete the old alpha folder and its distrobox. It also offers to make your old Steam shortcut start this version, so you don't get two.
 
 **Every start after that** goes straight into the game. **Hold Select (or B) while it starts** to open the launcher's start screen: settings, updates, save backups, and help and logs.
 
@@ -57,7 +65,7 @@ The first launch may stutter briefly in the opening movie and the first fight wh
 
 ## Options
 
-Defaults match the original game (4:3, 1×).
+The picture defaults match the original game (4:3, 1×, no effects).
 
 | Option | Choices | Notes |
 |---|---|---|
@@ -66,7 +74,17 @@ Defaults match the original game (4:3, 1×).
 
 To change them: hold Select while the game starts and choose **Settings** (no rebuild), or set a Steam launch option (the game's Properties → Launch Options), for example `PS2X_WIDESCREEN=16:10 %command%` or `PS2X_GS_UPSCALE=2 %command%`. A launch option wins over the settings.
 
-An in-game settings panel is planned for Beta 2.
+### Quick menu (while you play)
+
+**Hold Select** (the view button) for half a second, or press **Select + Start**. The game pauses while the menu is open. A quick tap of Select still opens the game's own Help.
+
+| Setting | When it changes |
+|---|---|
+| Volume, vibration and its strength | At once |
+| Sharpening and its strength, smooth edges (FXAA), brightness, contrast, colour strength, gamma | When you go back to the game |
+| Sound timing (Steady or Low delay), picture shape, resolution | The next time you start |
+
+**Restore defaults** (press A twice) puts every setting in the menu back, including picture shape (4:3) and resolution (1×). **Quit the game** (press A twice) goes back to Steam; anything since your last save is lost. The same settings are in the launcher.
 
 ## Reporting bugs
 
@@ -85,7 +103,7 @@ Check [KNOWN-ISSUES.md](KNOWN-ISSUES.md) first. Then:
 - **This project never asks you to download a game.** You make the disc image from your own disc. Sites offering game downloads are a common source of malware.
 - **There is no Windows version yet.** Any `.exe` claiming to be this port is fake.
 - **The launcher never asks for your Steam, GitHub or other account details, or a password.**
-- Each release comes with a `.sha256` checksum file next to the download. The launcher checks updates against it automatically; to check a download by hand, run `sha256sum -c budokai3-recomp-beta-1.1.tar.xz.sha256` in the folder you downloaded it to.
+- Each release comes with a `.sha256` checksum file next to the download. The launcher checks updates against it automatically; to check a download by hand, run `sha256sum -c budokai3-recomp-beta-2.tar.xz.sha256` in the folder you downloaded it to.
 
 ## Legal
 

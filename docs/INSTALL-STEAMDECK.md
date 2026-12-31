@@ -1,6 +1,8 @@
-# Installing on a Steam Deck (Beta 1.1)
+# Installing on a Steam Deck (Beta 2)
 
 The game is built on your Deck from your own disc. Nothing from the game is in the download, and the launcher never downloads the game.
+
+New in Beta 2: a quick menu in the game, more picture and sound settings, vibration, and the choice of where the build files go.
 
 ## What you need
 
@@ -14,7 +16,7 @@ The game is built on your Deck from your own disc. Nothing from the game is in t
 ## Install
 
 1. Switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
-2. Download **budokai3-recomp-beta-1.1.tar.xz** from the [Releases page](https://github.com/xxDFWxx/Budokai-3-Recomp/releases).
+2. Download **budokai3-recomp-beta-2.tar.xz** from the [Releases page](https://github.com/xxDFWxx/Budokai-3-Recomp/releases).
    Use the file with that name, not "Source code".
 3. In Dolphin, right-click it > **Extract > Extract archive here**. You get a folder called `budokai3-recomp`.
    Keep it somewhere permanent, for example your home folder or `~/Games`.
@@ -23,6 +25,8 @@ The game is built on your Deck from your own disc. Nothing from the game is in t
 6. Follow the screens:
    - **Find your disc image:** your ISO should be listed. If not, choose **Browse** and go to it.
    - **Picture shape** and **Resolution:** you can change both later.
+   - **Choose where the build files go** (optional): they take about 8 GB and can go on the SD card or another Linux-formatted drive (not exFAT or NTFS).
+     The game and your saves always stay on internal storage. You can change it later in Settings > Build files.
    - **Start building:** leave it running. If it's interrupted (power, sleep), start the launcher again and choose **Resume**.
    - **Add to Steam:** one button. Then it's in your Library under **Non-Steam** in Game Mode. If the alpha's shortcut is already there,
      the launcher offers to make it start this version instead, so you don't get two (Steam closes and opens again to do this).
@@ -35,22 +39,32 @@ The first launch may stutter briefly in the opening and the first fight while gr
 
 Starting it goes **straight into the game**. **Hold Select (or B) while it starts** to open the start screen instead:
 
-- **Settings:** picture shape, resolution, "Always show this screen", update checks, Bug report mode, rebuild, uninstall.
+- **Settings:** picture shape, resolution, picture effects, volume, sound timing, vibration, where the build files go, "Always show this screen", update checks, Bug report mode, rebuild, uninstall.
 - **Updates:** see below.
 - **Saves:** back up now, restore a backup, import saves from an older install.
 - **Help and logs:** copy your logs to the Desktop for a bug report.
 
 A Steam launch option still wins over the settings (game > Properties > Launch Options), for example `PS2X_WIDESCREEN=16:9 %command%`.
 
+## Quick menu (while you play)
+
+**Hold Select** (the view button) for half a second, or press **Select + Start**. The game pauses. Up and Down move, Left and Right change a setting,
+B goes back to the game. Your changes are saved. Sound timing, picture shape and resolution change the next time you start.
+
+- **Restore defaults** (press A twice) puts every setting in the menu back, including picture shape (4:3) and resolution (1x).
+- **Quit the game** (press A twice) goes back to Steam. Anything since your last save is lost.
+- A quick tap of Select still opens the game's own Help.
+
 ## Updates
 
-When a new version is out, the launcher tells you when you start the game: what's new, the download size, and **Update now** or **Not now**. It never downloads anything unless you choose Update now. It then backs up your saves, checks the download, and rebuilds (a few minutes, or 60–90 minutes if the game code changed).
+When a new version is out, the launcher tells you when you start the game: what's new, the download size, and **Update now** or **Not now**. It never downloads anything unless you choose Update now. It then backs up your saves, checks the download, and rebuilds (a few minutes, or 60–90 minutes if the game code changed). Going from Beta 1.1 to Beta 2 is a full rebuild, so keep the Deck plugged in.
 
 To stop it checking: Settings > Check for updates > Off.
 
 ## Where your things are
 
 - Your game, saves, settings, logs and the build files: `~/.local/share/budokai3-recomp/` (a hidden folder; in Dolphin press Ctrl+H to show it).
+  If you chose another drive for the build files, they are in a `budokai3-recomp-build` folder on that drive.
 - Saves: `game/disc/mc0` and `mc1` in there. Backups (made before every install, update and restore): `save-backups/`.
 - The program: the `budokai3-recomp` folder you extracted. Updates replace its files; they never touch your saves.
 
