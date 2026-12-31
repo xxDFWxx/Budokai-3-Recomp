@@ -16,7 +16,7 @@ struct ModInfo {
     std::string folder;               // folder name inside the mods folder
     std::string name, author, version;  // from mod.txt (name falls back to the folder name)
     bool enabled = false;
-    uint64_t files = 0;               // replacement files inside (not counting top-level files like mod.txt)
+    uint64_t files = 0;               // replacement files inside (not counting top-level files like mod.txt, or modes/)
 };
 
 // Every mod folder: the enabled ones first, in enabled.txt's order, then the rest alphabetically. Folders named in

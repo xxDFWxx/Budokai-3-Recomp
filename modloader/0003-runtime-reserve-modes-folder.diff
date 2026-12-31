@@ -1,0 +1,61 @@
+diff --git a/ps2xRuntime/src/lib/host/mod_loader.cpp b/ps2xRuntime/src/lib/host/mod_loader.cpp
+index b80eede..93c6e7a 100644
+--- a/ps2xRuntime/src/lib/host/mod_loader.cpp
++++ b/ps2xRuntime/src/lib/host/mod_loader.cpp
+@@ -130,6 +130,14 @@ namespace mod_loader
+                     const fs::path rel = fs::relative(it->path(), modDir, ec);
+                     if (ec || !rel.has_parent_path() || rel.parent_path().empty())
+                         continue; // top-level files (mod.txt, readme) aren't replacements
++                    {
++                        // A "modes" folder (any case) is reserved for a later version's game modes, not disc files.
++                        std::string top = rel.begin()->string();
++                        for (char &c : top)
++                            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++                        if (top == "modes")
++                            continue;
++                    }
+                     g_state.byArchive[archiveKey(rel.parent_path().generic_string())].push_back(
+                         Replacement{name, it->path(), rel.filename().string()});
+                 }
+@@ -279,4 +287,11 @@ namespace mod_loader
+         std::lock_guard<std::mutex> lock(g_mutex);
+         g_state = State{};
+     }
++
++    size_t affectedArchivesForTests()
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        scanLocked();
++        return g_state.byArchive.size();
++    }
+ }
+diff --git a/ps2xRuntime/src/lib/host/mod_loader.h b/ps2xRuntime/src/lib/host/mod_loader.h
+index fa8afe1..a0f7dfb 100644
+--- a/ps2xRuntime/src/lib/host/mod_loader.h
++++ b/ps2xRuntime/src/lib/host/mod_loader.h
+@@ -32,4 +32,6 @@ namespace mod_loader
+ 
+     // Testing: forget everything (mods folder is read again on the next prepareFile).
+     void resetForTests();
++    // Testing: how many disc archives the enabled mods replace entries in (reads the mods folder if not yet read).
++    size_t affectedArchivesForTests();
+ }
+diff --git a/ps2xTest/src/ps2_runtime_io_tests.cpp b/ps2xTest/src/ps2_runtime_io_tests.cpp
+index f9886fd..c7a3432 100644
+--- a/ps2xTest/src/ps2_runtime_io_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_io_tests.cpp
+@@ -792,8 +792,14 @@ void register_ps2_runtime_io_tests()
+                 const std::string big(5000, 'Z');
+                 out.write(big.data(), static_cast<std::streamsize>(big.size()));
+             }
++            // A "modes" folder is reserved for later game modes: even a path that looks like this archive is ignored.
++            std::filesystem::create_directories(mods / "bigtwo" / "modes" / "USR" / "MODTEST.AFS");
++            std::ofstream(mods / "bigtwo" / "modes" / "USR" / "MODTEST.AFS" / "ONE.BIN") << "not a replacement";
++            std::ofstream(mods / "bigtwo" / "modes" / "ladder.txt") << "reserved";
+             setenv("PS2X_MODS_DIR", mods.string().c_str(), 1);
+             mod_loader::resetForTests();
++            t.Equals(static_cast<int>(mod_loader::affectedArchivesForTests()), 1,
++                     "only the real archive is affected; the modes folder is skipped");
+ 
+             constexpr uint32_t fileAddr = GUEST_BUFFER_AREA_START + 0x1D00;
+             constexpr uint32_t pathAddr = GUEST_STRING_AREA_START + 0xD00;

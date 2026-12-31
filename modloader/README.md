@@ -73,3 +73,12 @@ mod.txt name/author/version, file counts, saving and reloading the order, textur
 ### Still to do for the mod loader
 - The Deck's read-only checks from step 1 above, with the patch applied: a test mod that swaps two entries of one
   archive with each other (so no new data is needed) and a look at the log and the game.
+
+## 0003: a mod's `modes` folder is reserved (31 Dec)
+
+A folder called `modes` (any case) inside a mod is skipped by the game and not counted by the launcher. It's kept
+for a later version's game modes (ladders and challenges described in text files, run by the planned fight launcher),
+so mods made for that version load cleanly on Beta 3. Before this, such a folder was already harmless (filed under an
+archive name the game never opens), but it inflated the log's "archives affected" count and the launcher's file
+count. Runtime test: the end-to-end mod test now has a `modes` folder and checks only 1 archive is affected (it
+reports 2 with the skip removed). Launcher: the mods list test has `modes/` and `Modes/` folders; file counts unchanged.

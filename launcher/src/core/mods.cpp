@@ -44,9 +44,10 @@ std::vector<ModInfo> list_mods(const fs::path& dir) {
         if (m.folder.empty() || m.folder[0] == '.') continue;
         m.name = m.folder;
         read_mod_txt(e.path() / "mod.txt", &m);
-        // Replacement files are below an archive folder; top-level files (mod.txt, readme) don't count.
+        // Replacement files are below an archive folder; top-level files (mod.txt, readme) don't count. A "modes" folder
+        // is reserved for a later version's game modes (ladders, challenges), so it isn't counted either.
         for (auto& sub : fs::directory_iterator(e.path(), ec))
-            if (sub.is_directory(ec)) m.files += count_files(sub.path());
+            if (sub.is_directory(ec) && lower(sub.path().filename().string()) != "modes") m.files += count_files(sub.path());
         all.push_back(std::move(m));
     }
     std::sort(all.begin(), all.end(), [](const ModInfo& a, const ModInfo& b) { return lower(a.name) < lower(b.name); });

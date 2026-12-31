@@ -346,6 +346,8 @@ static void test_mods() {
     file(dir / "alpha" / "mod.txt", "name = Zed's swap\nauthor = someone\nversion = 1.2\n");
     file(dir / "alpha" / "USR" / "DATA.AFS" / "one.bin", "x");
     file(dir / "alpha" / "USR" / "DATA.AFS" / "two.bin", "y");
+    file(dir / "alpha" / "modes" / "ladder.txt", "reserved for later game modes");
+    file(dir / "alpha" / "Modes" / "more" / "x.txt", "any case");
     file(dir / "beta" / "readme.txt", "not a replacement");
     file(dir / "gamma" / "USR" / "OTHER.AFS" / "#3", "z");
     file(dir / "enabled.txt", "# comment\ngamma\nmissing\nalpha\n");
