@@ -16,6 +16,7 @@
 # Everything it makes goes into the data folder (~/.local/share/budokai3-recomp), never into this program folder:
 #   game/ (the built game, disc files, saves, settings), work/ (build files), save-backups/, logs/
 # Environment: B3_DATA_DIR another data folder; B3_GAME_DIR another game folder; B3_WORK another build folder; JOBS compile jobs;
+#   B3_DISC_DIR where the disc files should be (Beta 3 "game files"; the launcher sets it; "" = game/disc; unset = leave them where they are);
 #   B3_ENGINE=1 (the launcher) also prints @@B3 lines (launcher/README.md, "Engine protocol"); B3_NO_WARMUP=1 skips step 7.
 # Nothing from the game is in this package. Everything taken from the game is made here, from your disc.
 set -euo pipefail
@@ -26,8 +27,14 @@ case "${1:-}" in -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;
 DATA="${B3_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/budokai3-recomp}"
 GAME="${B3_GAME_DIR:-$DATA/game}"
 WORK="${B3_WORK:-$DATA/work}"
-DISC="$GAME/disc"
+DISC="$GAME/disc"     # always internal: the saves (mc0, mc1) and a copy of SLUS_209.98 (the build and run.sh read it) live here
 STATE="$GAME/.installed"
+# Beta 3 "game files": the disc files themselves (2.4 GB) may be on another drive, such as an SD card. disc-location.txt in the
+# game folder says where they are now; without it they are in game/disc. B3_DISC_DIR says where they should go. Saves never move.
+LOCFILE="$GAME/disc-location.txt"
+DISCDATA="$DISC"; [ -f "$LOCFILE" ] && DISCDATA="$(head -n1 "$LOCFILE")"
+if [ -n "${B3_DISC_DIR+set}" ]; then WANT="${B3_DISC_DIR:-$DISC}"; else WANT="$DISCDATA"; fi
+[ "$WANT" = "$DISC" ] || case "$(basename "$WANT")" in budokai3-recomp-disc) ;; *) echo "ERROR: B3_DISC_DIR must end in /budokai3-recomp-disc (got $WANT)." >&2; exit 1 ;; esac
 NEED_MB=12000         # everything together: disc files 2.4 GB, build files 7 GB, tools and their cache 1.3 GB, the game 0.5 GB
 STEPS=7
 ENGINE="${B3_ENGINE:-0}"
@@ -68,9 +75,35 @@ work_fs=$(stat -f -c %T "$WORK" 2>/dev/null || echo unknown)
 case "$work_fs" in
   exfat|msdos|vfat|fat|fuseblk|ntfs|ntfs3) die "the build folder ($WORK) is on a drive formatted as $work_fs, which can't hold build files." "Choose internal storage or a Linux-formatted drive in the launcher's Settings > Build files, then try again." ;;
 esac
+# Beta 3: the disc files' drive must be plugged in (never make an empty folder where a card should be) and Linux-formatted too.
+if [ "$WANT" != "$DISC" ]; then
+  # The folder above must be a drive's own mount folder: an empty folder left where a card was mounted is not good enough.
+  want_root=$(dirname "$WANT")
+  { [ -d "$want_root" ] && [ "$(stat -c %d "$want_root")" != "$(stat -c %d "$(dirname "$want_root")")" ]; } ||
+    die "the drive for the game files ($want_root) isn't connected." "Put the SD card or drive back in, or choose internal storage in the launcher's Settings > Game files."
+  mkdir -p "$WANT"
+  want_fs=$(stat -f -c %T "$WANT" 2>/dev/null || echo unknown)
+  case "$want_fs" in
+    exfat|msdos|vfat|fat|fuseblk|ntfs|ntfs3) die "the game files' drive ($WANT) is formatted as $want_fs." "Choose internal storage or a Linux-formatted drive in the launcher's Settings > Game files." ;;
+  esac
+fi
 need_left() { local n=$(( $1 - ${2:-0} )); [ "$n" -lt 2000 ] && n=2000; echo "$n"; }
 free_mb_of() { df -P -BM "$1" | awk 'NR==2 {gsub("M","",$4); print $4}'; }
-if [ "$(stat -c %d "$WORK")" = "$(stat -c %d "$GAME")" ]; then
+if [ "$WANT" != "$DISC" ] && [ "$(stat -c %d "$WANT")" != "$(stat -c %d "$GAME")" ]; then
+  # Beta 3: the disc files on their own drive. Build files 8.3 GB, disc files 2.4 GB, the game 0.5 GB, each counted on its drive.
+  declare -A need_on=() label_on=()
+  add_need() { local d; d=$(stat -c %d "$1"); need_on[$d]=$(( ${need_on[$d]:-0} + $2 )); label_on[$d]="${label_on[$d]:+${label_on[$d]} and }$3"; }
+  wused=$(du -smc "$WORK" | tail -1 | cut -f1); dused=$(du -smc "$WANT" | tail -1 | cut -f1)
+  add_need "$WORK" "$(( 8300 - wused > 0 ? 8300 - wused : 0 ))" "the build files ($WORK)"
+  add_need "$WANT" "$(( 2400 - dused > 0 ? 2400 - dused : 0 ))" "the disc files ($WANT)"
+  add_need "$GAME" 500 "the game ($GAME)"
+  for d in "${!need_on[@]}"; do
+    p=$( [ "$(stat -c %d "$WORK")" = "$d" ] && echo "$WORK" || { [ "$(stat -c %d "$WANT")" = "$d" ] && echo "$WANT"; } || echo "$GAME")
+    n=$(need_left "${need_on[$d]}"); f=$(free_mb_of "$p")
+    [ "$f" -ge "$n" ] || die "not enough free space for ${label_on[$d]}: $((f / 1000)) GB free, it needs about $(( (n + 999) / 1000 )) GB more." "Free some space there, or choose another place in the launcher's Settings."
+    info "disk ok for ${label_on[$d]}: $((f / 1000)) GB free"
+  done
+elif [ "$(stat -c %d "$WORK")" = "$(stat -c %d "$GAME")" ]; then
   used_mb=$(du -smc "$WORK" "$DISC" | tail -1 | cut -f1); need_mb=$(need_left "$NEED_MB" "$used_mb")
   free_mb=$(free_mb_of "$WORK")
   [ "$free_mb" -ge "$need_mb" ] || die "not enough free space: $((free_mb / 1000)) GB free, the build needs about $(( (need_mb + 999) / 1000 )) GB more." "Free some space, then try again. Finished parts are kept."
@@ -94,8 +127,9 @@ JOBS="${JOBS:-$jobs}"; info "memory ok: $mem_mb MB free, $JOBS compile jobs at o
 step "Finding your game disc"
 src="${1:-}"
 if [ -z "$src" ]; then
-    [ -f "$DISC/SLUS_209.98" ] || die "no game disc given." "Give the path to your Budokai 3 ISO (USA Greatest Hits, made from your own disc)."
-    src="$DISC"
+    if [ -f "$DISCDATA/SLUS_209.98" ] && [ -f "$DISCDATA/.complete" ]; then src="$DISCDATA"
+    elif [ "$DISCDATA" != "$DISC" ]; then die "the disc files aren't in $DISCDATA." "If they are on an SD card, put it back in. Or give your Budokai 3 ISO again, so they are extracted afresh."
+    else die "no game disc given." "Give the path to your Budokai 3 ISO (USA Greatest Hits, made from your own disc)."; fi
 fi
 [ -e "$src" ] || die "not found: $src" "If it is on an SD card or a USB drive, check that it is connected."
 src="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
@@ -110,13 +144,49 @@ check_elf() {  # check_elf FILE -> prints the edition, or dies
     esac; }
 info "using $src"
 
-# ---------------------------------------------------------------- 3. extract or copy into game/disc
+# ---------------------------------------------------------------- 3. extract or copy the disc files
 step "Preparing the disc files"
-have_disc=0; [ -f "$DISC/SLUS_209.98" ] && [ -f "$DISC/.complete" ] && have_disc=1
-if [ "$src" = "$DISC" ]; then :
-elif [ $have_disc = 1 ]; then info "the disc files are already there: keeping them"
+# Extraction and moves go to a .partial folder on the target drive first and only replace anything once complete, so an
+# interruption never loses working disc files. The saves in game/disc/mc0 and mc1 are never moved by this step.
+keep_saves_only() { # keep_saves_only DIR: removes the disc files from game/disc, keeping mc0, mc1 and SLUS_209.98
+    local d=$1 e; [ "$d" = "$DISC" ] || return 1
+    for e in "$d"/* "$d"/.complete; do
+        [ -e "$e" ] || continue
+        case "$(basename "$e")" in mc0|mc1|SLUS_209.98) ;; *) rm -rf "${e:?}" ;; esac
+    done; }
+same_disc_files() { diff -rq -x mc0 -x mc1 -x .complete "$1" "$2" >/dev/null 2>&1; }
+put_disc_files() { # put_disc_files FROM_FOLDER: copies the disc files (not the saves) to $WANT and checks the copy
+    local from=$1 tmp
+    if [ "$WANT" = "$DISC" ]; then
+        # Into game/disc: copy beside the saves, never over them.
+        tmp="$GAME/disc.partial"; rm -rf "${tmp:?}"; mkdir -p "$tmp"
+        (cd "$from" && find . -mindepth 1 -maxdepth 1 ! -name mc0 ! -name mc1 ! -name .complete -exec cp -r {} "$tmp"/ \;)
+        same_disc_files "$from" "$tmp" || { rm -rf "${tmp:?}"; die "the copy of the disc files does not match the original." "Check the drives; nothing was changed."; }
+        mkdir -p "$DISC"; keep_saves_only "$DISC"
+        (cd "$tmp" && find . -mindepth 1 -maxdepth 1 -exec mv -f {} "$DISC"/ \;); rmdir "$tmp"
+    else
+        tmp="$WANT.partial"; rm -rf "${tmp:?}"; mkdir -p "$tmp"
+        (cd "$from" && find . -mindepth 1 -maxdepth 1 ! -name mc0 ! -name mc1 ! -name .complete -exec cp -r {} "$tmp"/ \;)
+        same_disc_files "$from" "$tmp" || { rm -rf "${tmp:?}"; die "the copy of the disc files on $(dirname "$WANT") does not match the original." "Check the card or drive; nothing was changed."; }
+        rm -rf "${WANT:?}"; mv "$tmp" "$WANT"
+    fi
+    touch "$WANT/.complete"; }
+have_disc=0; [ -f "$DISCDATA/SLUS_209.98" ] && [ -f "$DISCDATA/.complete" ] && have_disc=1
+if [ "$src" = "$DISCDATA" ] || { [ $have_disc = 1 ] && [ "$src" != "$DISCDATA" ]; }; then
+    [ $have_disc = 1 ] && [ "$src" != "$DISCDATA" ] && info "the disc files are already there: keeping them"
+    if [ "$WANT" != "$DISCDATA" ]; then
+        info "moving the disc files (about 2.4 GB) from $DISCDATA to $WANT; your saves stay in $DISC"
+        put_disc_files "$DISCDATA"
+        old="$DISCDATA"; DISCDATA="$WANT"
+        if [ "$WANT" = "$DISC" ]; then rm -f "$LOCFILE"; else echo "$WANT" > "$LOCFILE"; fi
+        # The old copy goes only after the new one is checked and recorded. Only our own folder names are ever removed.
+        if [ "$old" = "$DISC" ]; then keep_saves_only "$DISC"
+        elif [ "$(basename "$old")" = budokai3-recomp-disc ]; then rm -rf "${old:?}"; fi
+        info "moved"
+    fi
 else
-    tmp="$GAME/disc.partial"; rm -rf "${tmp:?}"
+    tmp="$WANT.extract"; [ "$WANT" = "$DISC" ] && tmp="$GAME/disc.partial"
+    rm -rf "${tmp:?}"
     if [ -d "$src" ]; then
         [ -f "$src/SLUS_209.98" ] || die "$src has no SLUS_209.98." "Give the folder that holds SLUS_209.98, SYSTEM.CNF, MODULES and USR."
         check_elf "$src/SLUS_209.98" >/dev/null
@@ -130,15 +200,25 @@ else
         [ -f "$tmp/SLUS_209.98" ] || { rm -rf "${tmp:?}"; die "the ISO has no SLUS_209.98: it is not Budokai 3 (USA)."; }
         check_elf "$tmp/SLUS_209.98" >/dev/null
     fi
-    # Saves from an earlier, unfinished or damaged disc folder move across; nothing is thrown away.
-    for m in mc0 mc1; do [ -d "$DISC/$m" ] && mv "$DISC/$m" "$tmp/$m"; done
-    if [ -e "$DISC" ]; then rm -rf "${GAME:?}/disc"; fi
-    mv "$tmp" "$DISC"
+    if [ "$WANT" = "$DISC" ]; then
+        # Saves from an earlier, unfinished or damaged disc folder move across; nothing is thrown away.
+        for m in mc0 mc1; do [ -d "$DISC/$m" ] && mv "$DISC/$m" "$tmp/$m"; done
+        if [ -e "$DISC" ]; then rm -rf "${GAME:?}/disc"; fi
+        mv "$tmp" "$DISC"; rm -f "$LOCFILE"
+    else
+        rm -rf "${WANT:?}"; mv "$tmp" "$WANT"; echo "$WANT" > "$LOCFILE"
+        mkdir -p "$DISC"; keep_saves_only "$DISC"
+    fi
+    DISCDATA="$WANT"; touch "$DISCDATA/.complete"
+fi
+# game/disc always has its own copy of SLUS_209.98 (3 MB): the build reads it, and run.sh starts the game with it.
+if [ "$DISCDATA" != "$DISC" ]; then
+    cmp -s "$DISCDATA/SLUS_209.98" "$DISC/SLUS_209.98" || cp "$DISCDATA/SLUS_209.98" "$DISC/SLUS_209.98"
 fi
 edition=$(check_elf "$DISC/SLUS_209.98")
-for p in SYSTEM.CNF MODULES USR; do [ -e "$DISC/$p" ] || die "game/disc/$p is missing: the disc files are incomplete." "Try again and choose your ISO, so they are extracted afresh."; done
-mkdir -p "$DISC/mc0" "$DISC/mc1"; touch "$DISC/.complete"
-info "game: $edition, files in $DISC"
+for p in SYSTEM.CNF MODULES USR; do [ -e "$DISCDATA/$p" ] || die "the disc files are incomplete ($DISCDATA/$p is missing)." "Try again and choose your ISO, so they are extracted afresh."; done
+mkdir -p "$DISC/mc0" "$DISC/mc1"; touch "$DISCDATA/.complete"
+info "game: $edition, disc files in $DISCDATA, saves in $DISC"
 
 # ---------------------------------------------------------------- 4. saves and updates
 step "Checking for an earlier install"
@@ -218,6 +298,6 @@ else
 fi
 
 info "writing everything to the drive"; sync
-echo; echo "== Done in $(( ($(date +%s) - T0) / 60 )) min. The game is in $GAME, your saves in $DISC/mc0."
+echo; echo "== Done in $(( ($(date +%s) - T0) / 60 )) min. The game is in $GAME, your saves in $DISC/mc0$( [ "$DISCDATA" != "$DISC" ] && echo ", the disc files in $DISCDATA")."
 if [ "$ENGINE" = 1 ]; then echo "@@B3 DONE"; fi
 exit 0

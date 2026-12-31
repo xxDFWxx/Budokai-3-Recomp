@@ -56,6 +56,9 @@ struct LauncherConfig {
     // Beta 2: where the build files go. Empty = the default (inside the data folder on internal storage). Otherwise a
     // folder on another drive; the build folder is <build_location>/budokai3-recomp-build. The game and saves stay put.
     std::string build_location;
+    // Beta 3: where the disc files go. Empty = game/disc on internal storage; otherwise a drive's folder, and the disc files
+    // are in <disc_location>/budokai3-recomp-disc. Saves, settings and the built game stay internal.
+    std::string disc_location;
     std::map<std::string, std::string> extra;
 };
 LauncherConfig parse_launcher_config(const std::string& text);

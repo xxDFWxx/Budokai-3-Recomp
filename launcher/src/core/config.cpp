@@ -211,6 +211,7 @@ LauncherConfig parse_launcher_config(const std::string& text) {
         else if (k == "pending_update_archive") c.pending_update_archive = v;
         else if (k == "rebuild_pending") c.rebuild_pending = as_bool(v);
         else if (k == "build_location") c.build_location = v;
+        else if (k == "disc_location") c.disc_location = v;
         else c.extra[k] = v;
     }
     return c;
@@ -229,6 +230,7 @@ std::string render_launcher_config(const LauncherConfig& c) {
     o << "pending_update_archive = " << c.pending_update_archive << "\n";
     o << "rebuild_pending = " << (c.rebuild_pending ? 1 : 0) << "\n";
     if (!c.build_location.empty()) o << "build_location = " << c.build_location << "\n";
+    if (!c.disc_location.empty()) o << "disc_location = " << c.disc_location << "\n";
     for (const auto& [k, v] : c.extra) o << k << " = " << v << "\n";
     return o.str();
 }

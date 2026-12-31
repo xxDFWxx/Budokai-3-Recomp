@@ -154,10 +154,14 @@ bool uninstall(bool keep_saves, std::string* summary, std::string* err) {
     const fs::path moved = work_dir();
     const bool moved_ok = moved != data / "work" && moved.filename() == "budokai3-recomp-build";
     if (moved_ok) remove.push_back(moved);
+    // Beta 3: disc files on another drive (Settings > Game files). Again only our own folder name, and read before game/ goes.
+    const fs::path disc_elsewhere = disc_files_dir();
+    const bool disc_ok = disc_elsewhere != game_dir() / "disc" && disc_elsewhere.filename() == "budokai3-recomp-disc";
+    if (disc_ok) remove.push_back(disc_elsewhere);
     std::string done;
     for (const auto& p : remove) {
         if (!fs::exists(p, ec)) continue;
-        if (!is_inside(p, data) && !(moved_ok && p == moved)) continue;
+        if (!is_inside(p, data) && !(moved_ok && p == moved) && !(disc_ok && p == disc_elsewhere)) continue;
         fs::remove_all(p, ec);
         if (ec) { if (err) *err = "Couldn't remove " + p.string() + ": " + ec.message(); return false; }
         done += "  " + p.string() + "\n";

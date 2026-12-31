@@ -139,6 +139,22 @@ fs::path work_dir() {
     if (!g_build_location.empty()) return g_build_location / "budokai3-recomp-build";
     return data_dir() / "work";
 }
+namespace {
+fs::path g_disc_location;  // Beta 3: set at start-up from the launcher config
+}
+void set_disc_location(const fs::path& root) { g_disc_location = root; }
+fs::path wanted_disc_dir() {
+    return g_disc_location.empty() ? game_dir() / "disc" : g_disc_location / "budokai3-recomp-disc";
+}
+fs::path disc_files_dir() {
+    // install-engine.sh writes this file when it moves the disc files, and removes it when they come back.
+    if (auto t = read_file(game_dir() / "disc-location.txt", 4096)) {
+        std::string line = t->substr(0, t->find('\n'));
+        line = trim(line);
+        if (!line.empty()) return fs::path(line);
+    }
+    return game_dir() / "disc";
+}
 fs::path logs_dir() { return data_dir() / "logs"; }
 fs::path backups_dir() { return data_dir() / "save-backups"; }
 

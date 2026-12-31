@@ -168,6 +168,8 @@ bool InstallRun::start(const std::filesystem::path& program_dir, const std::file
         {"B3_DATA_DIR", data_dir().string()},   // logs/ and work/ (the build files) live there, not in the program folder
         {"B3_GAME_DIR", game_dir.string()},
         {"B3_WORK", work_dir().string()},
+        // Beta 3: where the disc files should be ("" = game/disc). install-engine.sh moves them if they're elsewhere.
+        {"B3_DISC_DIR", wanted_disc_dir() == game_dir / "disc" ? "" : wanted_disc_dir().string()},
     };
     if (debug) env["B3_DEBUG"] = "1";
     std::vector<std::string> argv;

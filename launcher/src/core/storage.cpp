@@ -95,6 +95,8 @@ std::vector<StorageOption> storage_options(const std::vector<Mount>& mounts, con
             const std::string name = fs::path(m.dir).filename().string();
             o.label = (o.kind == "sd" ? "SD card (" : "External drive (") + name + ")";
             o.free_bytes = free_of(o.root);
+            o.fs_ok = build_filesystem_ok(m.fstype);
+            o.can_write = o.fs_ok && writable(o.root);
             if (!build_filesystem_ok(m.fstype)) {
                 o.usable = false;
                 static const std::set<std::string> windows = {"exfat", "vfat", "msdos", "fat", "ntfs", "ntfs3", "fuseblk"};
@@ -145,15 +147,46 @@ fs::path tidy(const fs::path& p) {
 }
 }  // namespace
 
-std::string build_location_problem(const std::string& location, const std::vector<StorageOption>& options) {
+namespace {
+std::string location_problem(const std::string& location, const std::vector<StorageOption>& options, const std::string& what,
+                             const std::string& setting) {
     if (location.empty()) return "";
     for (const auto& o : options) {
         if (o.root.empty() || tidy(o.root) != tidy(location)) continue;
-        if (!o.usable) return "The build files are set to go to " + o.label + ", but " + o.note + ". Choose another place in Settings > Build files.";
+        if (!o.usable) return "The " + what + " are set to go to " + o.label + ", but " + o.note + ". Choose another place in Settings > " + setting + ".";
         return "";
     }
-    return "The drive chosen for the build files (" + location +
-           ") isn't connected. Plug it in, or choose another place in Settings > Build files.";
+    return "The drive chosen for the " + what + " (" + location + ") isn't connected. Plug it in, or choose another place in Settings > " +
+           setting + ".";
+}
+}  // namespace
+
+std::vector<StorageOption> game_files_options(std::vector<StorageOption> options) {
+    for (auto& o : options) {
+        if (o.root.empty()) { o.usable = true; o.note = "The default"; continue; }
+        if (!o.fs_ok) {
+            o.usable = false;
+            o.note = "Can't hold the game files: this drive uses " + o.fstype + ". Use a Linux-formatted drive (SteamOS formats SD cards that way)";
+        } else if (!o.can_write) {
+            o.usable = false;
+            o.note = "Can't write to this drive";
+        } else if (o.free_bytes < kDiscFilesBytes && !std::filesystem::exists(o.root / "budokai3-recomp-disc")) {
+            o.usable = false;
+            o.note = "Not enough free space: the game files need about " + human_size(kDiscFilesBytes);
+        } else {
+            o.usable = true;
+            o.note = std::string("Saves about 2.4 GB of internal storage. ") +
+                     (o.kind == "sd" ? "The card must be in to play" : "The drive must be plugged in to play");
+        }
+    }
+    return options;
+}
+
+std::string build_location_problem(const std::string& location, const std::vector<StorageOption>& options) {
+    return location_problem(location, options, "build files", "Build files");
+}
+std::string disc_location_problem(const std::string& location, const std::vector<StorageOption>& options) {
+    return location_problem(location, options, "game files", "Game files");
 }
 
 SpaceCheck check_space_split(bool same_drive, uint64_t free_build, uint64_t free_game, uint64_t used_build, uint64_t used_game) {

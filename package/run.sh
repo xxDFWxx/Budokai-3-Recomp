@@ -1,6 +1,6 @@
 #!/bin/bash
 # Budokai 3 recomp: starts the game.
-# Runs the recompiled game against the disc files in ./disc and saves the output to budokai3-log.txt
+# Runs the recompiled game against the disc files in ./disc (or where disc-location.txt says) and saves the output to budokai3-log.txt
 # (capped at 20 MB so a stuck loop can't fill the drive). Picture settings: settings.txt in this folder.
 # For a bug report, start it once with  B3_DEBUG=1 ./run.sh  and attach budokai3-log.txt (see below).
 cd "$(dirname "$0")" || exit 1
@@ -28,8 +28,22 @@ if [ ! -f "$ELF" ]; then
     echo "Can't find $ELF - run the setup again (it extracts your ISO into the 'disc' folder)."
     exit 1
 fi
-if [ ! -d "$DIR/disc/MODULES" ]; then
-    echo "Warning: no MODULES folder (capital letters) in disc/ - check the extraction."
+# Beta 3 "game files": the disc files may be on an SD card or another drive (the launcher's Settings > Game files).
+# disc-location.txt says where; the saves stay in ./disc/mc0 and mc1 either way.
+DISCDATA="$DIR/disc"
+if [ -f "$DIR/disc-location.txt" ]; then
+    DISCDATA="$(head -n1 "$DIR/disc-location.txt")"
+    if [ ! -f "$DISCDATA/SYSTEM.CNF" ]; then
+        echo "Can't find the disc files in $DISCDATA. If they are on an SD card, put it back in and start again."
+        echo "(Or choose internal storage in the launcher's Settings > Game files.) Your saves are safe in $DIR/disc."
+        { echo "Can't find the disc files in $DISCDATA (is the SD card in?). Saves are in $DIR/disc."; } > "$LOG"
+        exit 1
+    fi
+    export PS2X_DISC_DIR="$DISCDATA"
+    echo "== disc files: $DISCDATA"
+fi
+if [ ! -d "$DISCDATA/MODULES" ]; then
+    echo "Warning: no MODULES folder (capital letters) in $DISCDATA - check the extraction."
 fi
 chmod +x "$DIR/ps2EntryRunner"
 

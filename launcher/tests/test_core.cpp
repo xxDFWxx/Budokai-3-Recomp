@@ -173,6 +173,84 @@ static void test_storage() {
     if (!keep.empty()) setenv("B3_WORK", keep.c_str(), 1);
 }
 
+static void test_game_files() {
+    // Beta 3 "game files": the setting, where the disc files should go and where they are now.
+    LauncherConfig c;
+    CHECK(render_launcher_config(c).find("disc_location") == std::string::npos);  // default: not written
+    c.disc_location = "/run/media/deck/SD_1.5_TB";
+    CHECK(parse_launcher_config(render_launcher_config(c)).disc_location == "/run/media/deck/SD_1.5_TB");
+    CHECK(parse_launcher_config(render_launcher_config(c)).build_location.empty());
+
+    const fs::path tmp = fs::temp_directory_path() / ("b3-gamefiles-" + std::to_string(getpid()));
+    const fs::path data = tmp / "share" / "budokai3-recomp", card = tmp / "card";
+    const char* old_data = std::getenv("B3_DATA_DIR");
+    const std::string keep_data = old_data ? old_data : "";
+    const char* old_game = std::getenv("B3_GAME_DIR");
+    const std::string keep_game = old_game ? old_game : "";
+    setenv("B3_DATA_DIR", data.c_str(), 1);
+    unsetenv("B3_GAME_DIR");
+    fs::create_directories(data / "game" / "disc" / "mc0");
+    std::ofstream(data / "game" / "disc" / "mc0" / "save.bin") << "my save";
+    set_disc_location("");
+    CHECK(wanted_disc_dir() == data / "game" / "disc");
+    CHECK(disc_files_dir() == data / "game" / "disc");  // no disc-location.txt: internal
+    set_disc_location(card);
+    CHECK(wanted_disc_dir() == card / "budokai3-recomp-disc");
+    CHECK(disc_files_dir() == data / "game" / "disc");  // the setting alone doesn't move anything
+    std::ofstream(data / "game" / "disc-location.txt") << (card / "budokai3-recomp-disc").string() << "\n";
+    CHECK(disc_files_dir() == card / "budokai3-recomp-disc");
+    std::ofstream(data / "game" / "disc-location.txt") << "  \n";
+    CHECK(disc_files_dir() == data / "game" / "disc");  // an empty file means internal
+
+    // A chosen drive that's missing stops the build with a message naming the setting.
+    std::vector<StorageOption> opts(2);
+    opts[0].label = "Internal storage";
+    opts[1].label = "SD card (SD_1.5_TB)"; opts[1].root = "/run/media/deck/SD_1.5_TB"; opts[1].kind = "sd";
+    CHECK(disc_location_problem("", opts).empty());
+    CHECK(disc_location_problem("/run/media/deck/SD_1.5_TB", opts).empty());
+    const std::string gone = disc_location_problem("/run/media/deck/Gone", opts);
+    CHECK(gone.find("game files") != std::string::npos && gone.find("Settings > Game files") != std::string::npos);
+    CHECK(build_location_problem("/run/media/deck/Gone", opts).find("Settings > Build files") != std::string::npos);
+    // Game files are judged by their own needs: a card too small for the build (8.3 GB) can still hold them (2.4 GB).
+    std::vector<StorageOption> g(4);
+    g[0].label = "Internal storage"; g[0].usable = true;
+    g[1].label = "SD card (small)"; g[1].root = "/nonexistent/small"; g[1].kind = "sd"; g[1].free_bytes = 4'000'000'000ull;
+    g[1].usable = false; g[1].note = "Not enough free space: the build files need about 8.3 GB";
+    g[2].label = "External drive (USB)"; g[2].root = "/nonexistent/usb"; g[2].kind = "usb"; g[2].fstype = "exfat"; g[2].fs_ok = false;
+    g[2].can_write = false; g[2].free_bytes = 900'000'000'000ull; g[2].usable = false;
+    g[3].label = "SD card (full)"; g[3].root = "/nonexistent/full"; g[3].kind = "sd"; g[3].free_bytes = 1'000'000'000ull;
+    const auto gf = game_files_options(g);
+    CHECK(gf[0].usable && gf[0].note == "The default");
+    CHECK(gf[1].usable && gf[1].note.find("card must be in") != std::string::npos);
+    CHECK(!gf[2].usable && gf[2].note.find("exfat") != std::string::npos);
+    CHECK(!gf[3].usable && gf[3].note.find("2.4 GB") != std::string::npos);
+    CHECK(disc_location_problem("/nonexistent/small", gf).empty());
+    CHECK(disc_location_problem("/nonexistent/full", gf).find("Not enough free space") != std::string::npos);
+
+    // Uninstall removes the card's disc folder (our own name only) and nothing else on the card.
+    fs::create_directories(card / "budokai3-recomp-disc" / "USR");
+    std::ofstream(card / "budokai3-recomp-disc" / "USR" / "a.bin") << "x";
+    std::ofstream(card / "my-photos.txt") << "keep me";
+    std::ofstream(data / "game" / "disc-location.txt") << (card / "budokai3-recomp-disc").string() << "\n";
+    std::string sum, err;
+    CHECK(uninstall(true, &sum, &err));
+    CHECK(!fs::exists(card / "budokai3-recomp-disc"));
+    CHECK(fs::exists(card / "my-photos.txt"));
+    CHECK(sum.find("budokai3-recomp-disc") != std::string::npos);
+    // A recorded folder that isn't ours is never removed.
+    fs::create_directories(data / "game" / "disc");
+    fs::create_directories(card / "Games");
+    std::ofstream(data / "game" / "disc-location.txt") << (card / "Games").string() << "\n";
+    CHECK(uninstall(true, &sum, &err));
+    CHECK(fs::exists(card / "Games"));
+
+    set_disc_location("");
+    if (keep_data.empty()) unsetenv("B3_DATA_DIR"); else setenv("B3_DATA_DIR", keep_data.c_str(), 1);
+    if (!keep_game.empty()) setenv("B3_GAME_DIR", keep_game.c_str(), 1);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 static void test_notes_plain() {
     const std::string md =
         "## Beta 1.1\n\nA small update to Beta 1: a smoother opening movie.\n\n### What's new\n\n"
@@ -585,6 +663,7 @@ int main() {
     test_config_beta2();
     test_storage();
     test_uninstall_moved_build();
+    test_game_files();
     test_notes_plain();
     test_engine();
     test_update();

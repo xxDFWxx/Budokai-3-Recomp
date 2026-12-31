@@ -1,0 +1,77 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index e158157..faf735d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1328,6 +1328,26 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+         paths.mcRoot = paths.elfDirectory / "mc0";
+     }
+ 
++    // Beta 3 "game files": the disc files may be on another drive (an SD card). run.sh passes their folder in
++    // PS2X_DISC_DIR. Only disc reads move there: the memory cards (mc0, mc1) stay next to the program's copy of
++    // SLUS_209.98, on internal storage. A missing folder keeps the normal place, so the error is the usual one.
++    if (const char *disc = std::getenv("PS2X_DISC_DIR"); disc != nullptr && *disc != '\0')
++    {
++        const std::filesystem::path dir = normalizeAbsolutePath(std::filesystem::path(disc));
++        std::error_code ec;
++        if (std::filesystem::is_directory(dir, ec))
++        {
++            paths.cdRoot = dir;
++            std::fprintf(stderr, "[disc] reading the disc files from %s (saves stay in %s)\n",
++                         dir.string().c_str(), paths.mcRoot.string().c_str());
++        }
++        else
++        {
++            std::fprintf(stderr, "[disc] PS2X_DISC_DIR=%s is not a folder: reading the disc files from %s\n",
++                         disc, paths.cdRoot.string().c_str());
++        }
++    }
++
+     setIoPaths(paths);
+ }
+ 
+diff --git a/ps2xTest/src/ps2_runtime_io_tests.cpp b/ps2xTest/src/ps2_runtime_io_tests.cpp
+index 568f592..f9886fd 100644
+--- a/ps2xTest/src/ps2_runtime_io_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_io_tests.cpp
+@@ -186,6 +186,41 @@ void register_ps2_runtime_io_tests()
+         });
+ #endif
+ 
++        tc.Run("PS2X_DISC_DIR moves disc reads only; the memory cards stay next to the program", [](TestCase &t)
++        {
++            const PS2Runtime::IoPaths saved = PS2Runtime::getIoPaths();
++            const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
++            const std::filesystem::path base = std::filesystem::temp_directory_path() / ("ps2recomp-discdir-" + stamp);
++            const std::filesystem::path internal = base / "game" / "disc";
++            const std::filesystem::path sd = base / "sd" / "budokai3-recomp-disc";
++            std::filesystem::create_directories(internal);
++            std::filesystem::create_directories(sd);
++            { std::ofstream(internal / "SLUS_209.98") << "elf"; }
++            { std::ofstream(sd / "SYSTEM.CNF") << "BOOT2 = cdrom0:\\SLUS_209.98;1"; }
++
++            ::setenv("PS2X_DISC_DIR", sd.string().c_str(), 1);
++            PS2Runtime::configureIoPathsFromElf((internal / "SLUS_209.98").string());
++            const PS2Runtime::IoPaths on = PS2Runtime::getIoPaths();
++            t.Equals(on.cdRoot.lexically_normal().string(), sd.lexically_normal().string(), "disc reads come from PS2X_DISC_DIR");
++            t.Equals(on.mcRoot.lexically_normal().string(), (internal / "mc0").lexically_normal().string(),
++                     "memory card 1 stays next to the program's SLUS_209.98");
++            t.Equals(on.elfDirectory.lexically_normal().string(), internal.lexically_normal().string(), "the program's folder is unchanged");
++
++            ::setenv("PS2X_DISC_DIR", (base / "not-plugged-in").string().c_str(), 1);
++            PS2Runtime::configureIoPathsFromElf((internal / "SLUS_209.98").string());
++            t.Equals(PS2Runtime::getIoPaths().cdRoot.lexically_normal().string(), internal.lexically_normal().string(),
++                     "a missing folder keeps the normal place");
++
++            ::unsetenv("PS2X_DISC_DIR");
++            PS2Runtime::configureIoPathsFromElf((internal / "SLUS_209.98").string());
++            t.Equals(PS2Runtime::getIoPaths().cdRoot.lexically_normal().string(), internal.lexically_normal().string(),
++                     "without PS2X_DISC_DIR nothing changes");
++
++            PS2Runtime::setIoPaths(saved);
++            std::error_code ec;
++            std::filesystem::remove_all(base, ec);
++        });
++
+         tc.Run("ROM0 ROMVER is exposed as the 14-byte firmware pseudo-file", [](TestCase &t)
+         {
+             TestContext test;

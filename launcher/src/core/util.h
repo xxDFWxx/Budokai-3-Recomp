@@ -33,6 +33,11 @@ fs::path data_dir();                                // $XDG_DATA_HOME/budokai3-r
 fs::path game_dir();                                // data_dir()/game  (B3_GAME_DIR overrides)
 fs::path work_dir();                                // data_dir()/work: build files (B3_WORK overrides; else set_build_location)
 void set_build_location(const fs::path& root);      // Beta 2: "" = default; else work_dir() = root/budokai3-recomp-build
+// Beta 3 "game files": the disc files (2.4 GB) may live on another drive. The saves (game/disc/mc0, mc1), settings and the
+// built game always stay in game_dir().
+void set_disc_location(const fs::path& root);       // "" = game/disc; else root/budokai3-recomp-disc
+fs::path wanted_disc_dir();                         // where the disc files should be (the setting)
+fs::path disc_files_dir();                          // where they are now: game/disc-location.txt says, else game/disc
 fs::path logs_dir();                                // data_dir()/logs
 fs::path backups_dir();                             // data_dir()/save-backups
 std::string program_version();                      // program_dir()/VERSION, or "dev"

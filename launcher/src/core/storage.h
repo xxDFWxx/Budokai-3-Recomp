@@ -24,6 +24,8 @@ struct StorageOption {
     uint64_t free_bytes = 0;
     bool usable = true;
     std::string note;    // one line for the player: why not usable, or what to expect
+    bool fs_ok = true;     // a Linux filesystem (Beta 3: kept so the game files can be judged by their own rules)
+    bool can_write = true;
 };
 
 // Filesystems that can hold the build (Linux permissions and links). exFAT, FAT and NTFS can't.
@@ -41,6 +43,11 @@ std::vector<StorageOption> storage_options_here();
 // Why the chosen build location can't be used right now ("" = fine). location: LauncherConfig::build_location.
 // A drive that isn't plugged in must never be "created" as an empty folder under /run/media.
 std::string build_location_problem(const std::string& location, const std::vector<StorageOption>& options);
+// Beta 3: the same list judged for the game files (2.4 GB of disc files): usable and notes by their own needs, not the build's.
+std::vector<StorageOption> game_files_options(std::vector<StorageOption> options);
+// Beta 3: the same for the game files (LauncherConfig::disc_location). Pass game_files_options(...).
+std::string disc_location_problem(const std::string& location, const std::vector<StorageOption>& options);
+constexpr uint64_t kDiscFilesBytes = 2400ull * 1000 * 1000;  // the disc files alone, when they're on their own drive
 
 // Space needed by each part, from install-engine.sh's numbers (12 GB in all).
 constexpr uint64_t kBuildFilesBytes = 8300ull * 1000 * 1000;  // build files 7 GB + tools and their cache 1.3 GB
