@@ -159,6 +159,36 @@ int main()
         rememberChanges(third, &session);
         CHECK(Panel(valuesNow(atStart, session)).values().at("volume") == "100");
     }
+    // Restore defaults: asks twice, puts every setting back, marks only the ones that changed.
+    {
+        Panel p({{"volume", "60"}, {"rumble", "off"}, {"widescreen", "16:10"}, {"brightness", "50"}, {"sound_timing", "classic"}});
+        p.update(0, t += 20);
+        p.select(rowIndex("defaults"));
+        CHECK(rowIndex("defaults") == rowIndex("quit") - 1);
+        CHECK(tap(p, kPadCross, t).type == PanelEvent::None && p.defaultsArmed());
+        CHECK(p.values().at("volume") == "60"); // nothing changes on the first press
+        PanelEvent e = tap(p, kPadCross, t);
+        CHECK(e.type == PanelEvent::Defaults && !p.defaultsArmed());
+        CHECK(p.values().at("volume") == "100" && p.values().at("rumble") == "on" && p.values().at("widescreen") == "4:3" &&
+              p.values().at("sound_timing") == "steady" && p.values().at("brightness") == "50");
+        CHECK(p.lastDefaulted().size() == 4); // brightness was already 50
+        CHECK(p.changedKeys().size() == 4 && p.nextStartPending()); // picture shape and sound timing apply next start
+        // Moving away disarms it.
+        Panel q({{"volume", "60"}});
+        q.update(0, t += 20);
+        q.select(rowIndex("defaults"));
+        tap(q, kPadCross, t);
+        tap(q, kPadUp, t);
+        CHECK(!q.defaultsArmed());
+        q.select(rowIndex("defaults"));
+        CHECK(tap(q, kPadCross, t).type == PanelEvent::None); // has to ask again
+        // With everything already at defaults, it changes nothing.
+        Panel d({});
+        d.update(0, t += 20);
+        d.select(rowIndex("defaults"));
+        tap(d, kPadCross, t);
+        CHECK(tap(d, kPadCross, t).type == PanelEvent::Defaults && d.lastDefaulted().empty() && d.changedKeys().empty());
+    }
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

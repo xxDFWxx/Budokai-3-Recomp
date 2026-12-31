@@ -3615,10 +3615,10 @@ index 0000000..9cfe8ff
 +}  // namespace b3qm
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.cpp b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
 new file mode 100644
-index 0000000..a47d7fd
+index 0000000..3e7de25
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/quickmenu_panel.cpp
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,284 @@
 +// Beta 2: the in-game quick menu panel (model). See quickmenu_panel.h.
 +#include "quickmenu_panel.h"
 +
@@ -3673,6 +3673,8 @@ index 0000000..a47d7fd
 +             {{"4:3", "4:3 (original)"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"auto", "Fit the window"}}, 0, 0, 0, "4:3"},
 +            {"upscale", "Resolution", "Higher is sharper; 3x may dip on a Steam Deck", RowKind::Choice,
 +             Applies::NextStart, {{"1", "1x"}, {"2", "2x"}, {"3", "3x"}}, 0, 0, 0, "1"},
++            {"defaults", "Restore defaults", "Every setting in this menu back to how it first was", RowKind::Action,
++             Applies::Action, {}, 0, 0, 0, ""},
 +            {"quit", "Quit the game", "Back to Steam. Progress since your last save is lost", RowKind::Action, Applies::Action, {}, 0, 0,
 +             0, ""},
 +        };
@@ -3781,18 +3783,21 @@ index 0000000..a47d7fd
 +        {
 +            ev.type = PanelEvent::Close;
 +            m_quitArmed = false;
++            m_defaultsArmed = false;
 +            return ev;
 +        }
 +        if (act & (kPadUp | kPadDown))
 +        {
 +            m_selected = (m_selected + ((act & kPadDown) ? 1 : count - 1)) % count;
 +            m_quitArmed = false;
++            m_defaultsArmed = false;
 +            return ev;
 +        }
 +        const Row &row = r[static_cast<size_t>(m_selected)];
 +        if (act & (kPadLeft | kPadRight))
 +        {
 +            m_quitArmed = false;
++            m_defaultsArmed = false;
 +            if (row.kind == RowKind::Action)
 +                return ev;
 +            const std::string before = m_values[row.key];
@@ -3810,6 +3815,24 @@ index 0000000..a47d7fd
 +                if (m_quitArmed)
 +                    ev.type = PanelEvent::Quit;
 +                m_quitArmed = !m_quitArmed;
++            }
++            else if (std::string(row.key) == "defaults")
++            {
++                if (m_defaultsArmed)
++                {
++                    m_lastDefaulted.clear();
++                    for (const Row &r : rows())
++                    {
++                        if (r.kind == RowKind::Action || m_values[r.key] == r.def)
++                            continue;
++                        m_values[r.key] = r.def;
++                        m_lastDefaulted.push_back(r.key);
++                        if (std::find(m_changed.begin(), m_changed.end(), r.key) == m_changed.end())
++                            m_changed.push_back(r.key);
++                    }
++                    ev.type = PanelEvent::Defaults;
++                }
++                m_defaultsArmed = !m_defaultsArmed;
 +            }
 +            else if (row.kind == RowKind::Choice)
 +            {
@@ -3882,10 +3905,10 @@ index 0000000..a47d7fd
 +}
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_panel.h b/ps2xRuntime/src/lib/host/quickmenu_panel.h
 new file mode 100644
-index 0000000..3848eec
+index 0000000..d27fc94
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/quickmenu_panel.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,113 @@
 +// Beta 2: the in-game quick menu panel (model only: rows, values, buttons, saving). No window code; see quickmenu_ui.cpp
 +// for drawing and the game side. Values use settings.txt's keys and words, so the file, the launcher and the panel agree.
 +#pragma once
@@ -3941,8 +3964,8 @@ index 0000000..3848eec
 +
 +    struct PanelEvent
 +    {
-+        enum Type { None, Changed, Close, Quit } type = None;
-+        std::string key; // Changed: which setting
++        enum Type { None, Changed, Close, Quit, Defaults } type = None;
++        std::string key; // Changed: which setting (Defaults: every changed key is in changedKeys())
 +    };
 +
 +    class Panel
@@ -3965,6 +3988,10 @@ index 0000000..3848eec
 +        bool nextStartPending() const;
 +        // Quit asks twice: the first Cross arms it ("Press again to quit"), anything else disarms.
 +        bool quitArmed() const { return m_quitArmed; }
++        // "Restore defaults" also asks twice.
++        bool defaultsArmed() const { return m_defaultsArmed; }
++        // Keys whose values the last Defaults event changed.
++        const std::vector<std::string> &lastDefaulted() const { return m_lastDefaulted; }
 +
 +        // For tests and the screenshot harness.
 +        void select(int row) { m_selected = row; }
@@ -3980,6 +4007,8 @@ index 0000000..3848eec
 +        int64_t m_repeatAt = 0;
 +        uint16_t m_repeatButton = 0;
 +        bool m_quitArmed = false;
++        bool m_defaultsArmed = false;
++        std::vector<std::string> m_lastDefaulted;
 +    };
 +
 +    // What the menu should show when it opens: the values the game started with, then every change made in the menu
@@ -3995,10 +4024,10 @@ index 0000000..3848eec
 +}
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_ui.cpp b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
 new file mode 100644
-index 0000000..dfafefd
+index 0000000..bf51ce7
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/quickmenu_ui.cpp
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,360 @@
 +// Beta 2: the in-game quick menu (see quickmenu_ui.h).
 +#include "quickmenu_ui.h"
 +
@@ -4225,11 +4254,12 @@ index 0000000..dfafefd
 +                if (hi)
 +                    DrawRectangle(static_cast<int>(px + 24 * s), static_cast<int>(y), static_cast<int>(5 * s),
 +                                  static_cast<int>(rowH), kAccent);
-+                const bool isQuit = std::strcmp(row.key, "quit") == 0;
++                const bool armed = (std::strcmp(row.key, "quit") == 0 && g_panel->quitArmed()) ||
++                                   (std::strcmp(row.key, "defaults") == 0 && g_panel->defaultsArmed());
 +                std::string label = row.label;
-+                if (isQuit && g_panel->quitArmed())
-+                    label = "Press A again to quit";
-+                text(label, px + 46 * s, y + (rowH - 26 * s) / 2, 26 * s, isQuit && g_panel->quitArmed() ? kWarn : kText);
++                if (armed)
++                    label = std::strcmp(row.key, "quit") == 0 ? "Press A again to quit" : "Press A again to restore defaults";
++                text(label, px + 46 * s, y + (rowH - 26 * s) / 2, 26 * s, armed ? kWarn : kText);
 +                if (row.kind != b3qm::RowKind::Action)
 +                {
 +                    std::string value = g_panel->valueLabel(row);
@@ -4334,6 +4364,14 @@ index 0000000..dfafefd
 +            for (const b3qm::Row &row : b3qm::rows())
 +                if (ev.key == row.key && appliesNow(row))
 +                    applyLive(ev.key, g_panel->values().at(ev.key));
++        }
++        else if (ev.type == b3qm::PanelEvent::Defaults)
++        {
++            for (const std::string &key : g_panel->lastDefaulted())
++                for (const b3qm::Row &row : b3qm::rows())
++                    if (key == row.key && appliesNow(row))
++                        applyLive(key, g_panel->values().at(key));
++            std::fprintf(stderr, "[quickmenu] defaults restored (%zu setting(s) changed)\n", g_panel->lastDefaulted().size());
 +        }
 +        else if (ev.type == b3qm::PanelEvent::Close)
 +        {
