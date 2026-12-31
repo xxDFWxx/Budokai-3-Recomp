@@ -20,7 +20,7 @@ Things we know about in this beta. If you hit something that isn't listed here, 
 ## Movies
 
 - **Other busy programs** (for example a web browser left running) can cause brief stutters in movies. Close them for the smoothest playback.
-- **Heavy writing to the SD card can stall the opening movie** if your game files are on that card: during a big copy or a download to it, the movie can slow down badly. Let the copy finish first. A normal install keeps the game on internal storage, so this only applies if you moved it.
+- **Heavy writing to the SD card can stall the opening movie** if your game files are on that card: during a big copy or a Steam download to it, the movie can slow down badly, the sound can break up, and the picture can flick between widescreen and 4:3. Switching to Game Mode can restart a paused download without you noticing. Pause the download or let it finish first. A normal install keeps the game on internal storage, so this only applies if you moved it.
 - **Side bars around movies:** in the widescreen modes, movies are shown in their original 4:3 shape with bars at the sides, and so are the start-up logos. The bars go about a second and a half after a movie ends. If a movie stalls for longer than that, they can disappear and the picture is stretched until it carries on.
 - **A brief hitch in the opening movie** at the fusion scene, just before Gogeta appears. One or two pictures there take slightly longer to decode than a frame lasts on the Steam Deck. It also happened in alpha-1.
 - **A brief held picture about every 17 seconds:** the PS2 ran slightly under 60 Hz (59.94), and the port runs at exactly 60. Movies occasionally hold one picture to stay in sync with the sound. It's hard to spot.
