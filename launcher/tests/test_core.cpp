@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../src/core/steam.h"
+#include "../src/core/mods.h"
 #include "../src/core/storage.h"
 #include "../src/core/config.h"
 #include "../src/core/disc.h"
@@ -268,6 +269,53 @@ static void test_notes_plain() {
     CHECK(b3::notes_as_plain_text("## Something else\ntext", "Beta 2") == "Something else\ntext");  // other headings stay
     CHECK(b3::notes_as_plain_text("", "Beta 2").empty());
     CHECK(b3::notes_as_plain_text("a [broken link( b", "x") == "a [broken link( b");
+}
+
+static void test_mods() {
+    const fs::path dir = fs::temp_directory_path() / ("b3-mods-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    auto file = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p) << text;
+    };
+    file(dir / "alpha" / "mod.txt", "name = Zed's swap\nauthor = someone\nversion = 1.2\n");
+    file(dir / "alpha" / "USR" / "DATA.AFS" / "one.bin", "x");
+    file(dir / "alpha" / "USR" / "DATA.AFS" / "two.bin", "y");
+    file(dir / "beta" / "readme.txt", "not a replacement");
+    file(dir / "gamma" / "USR" / "OTHER.AFS" / "#3", "z");
+    file(dir / "enabled.txt", "# comment\ngamma\nmissing\nalpha\n");
+    fs::create_directories(dir / ".hidden");
+    auto mods = b3::list_mods(dir);
+    CHECK(mods.size() == 3);
+    CHECK(mods[0].folder == "gamma" && mods[0].enabled && mods[0].files == 1);
+    CHECK(mods[1].folder == "alpha" && mods[1].enabled && mods[1].name == "Zed's swap" && mods[1].author == "someone" &&
+          mods[1].version == "1.2" && mods[1].files == 2);
+    CHECK(mods[2].folder == "beta" && !mods[2].enabled && mods[2].files == 0 && mods[2].name == "beta");
+    const std::string t = b3::enabled_text(mods);
+    CHECK(t.find("gamma\nalpha\n") != std::string::npos && t.find("missing") == std::string::npos && t.find("beta") == std::string::npos);
+    mods[2].enabled = true;
+    std::swap(mods[1], mods[2]);  // beta before alpha
+    std::string err;
+    CHECK(b3::save_enabled(dir, mods, &err));
+    auto again = b3::list_mods(dir);
+    CHECK(again.size() == 3 && again[0].folder == "gamma" && again[1].folder == "beta" && again[2].folder == "alpha");
+    CHECK(!fs::exists(dir / "enabled.txt.new"));
+    CHECK(b3::list_mods(dir / "nope").empty());
+    // A fresh mods folder is created when saving.
+    CHECK(b3::save_enabled(dir / "fresh", {}, &err) && fs::exists(dir / "fresh" / "enabled.txt"));
+    fs::remove_all(dir);
+
+    // Texture pack settings in settings.txt: default on / off, written only when changed.
+    b3::PictureSettings p;
+    CHECK(p.texture_packs && !p.texture_dump);
+    CHECK(b3::render_picture_settings("", p).find("texture_") == std::string::npos);
+    p.texture_packs = false;
+    p.texture_dump = true;
+    const std::string txt = b3::render_picture_settings("", p);
+    CHECK(txt.find("texture_packs = off") != std::string::npos && txt.find("texture_dump = on") != std::string::npos);
+    const auto back = b3::parse_picture_settings(txt);
+    CHECK(!back.texture_packs && back.texture_dump);
+    CHECK(b3::texture_pack_dir().string().find("SLUS-20998/replacements") != std::string::npos);
 }
 
 static void test_uninstall_moved_build() {
@@ -665,6 +713,7 @@ int main() {
     test_uninstall_moved_build();
     test_game_files();
     test_notes_plain();
+    test_mods();
     test_engine();
     test_update();
     test_system();

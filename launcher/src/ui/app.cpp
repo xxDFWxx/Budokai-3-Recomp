@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "core/saves.h"
+#include "core/mods.h"
 #include "core/steam.h"
 #include "core/util.h"
 
@@ -218,6 +219,7 @@ void App::debug_screen(const std::string& name) {
         else if (name == "settings-gamefiles") go(Screen::Settings, 4);
         else go(Screen::Confirm, 2);
     }
+    else if (name == "mods") go(Screen::Mods);
     else if (name == "update") go(Screen::UpdateOffer);
     else if (name == "saves") go(Screen::Saves);
     else if (name == "help") go(Screen::Help);
@@ -234,7 +236,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
     else if (name == "uninstall") {
-        go(Screen::Settings, 9);
+        go(Screen::Settings, 10);
         Dialog d;
         d.title = "Uninstall?";
         d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -282,6 +284,7 @@ void App::frame() {
         case Screen::GameOptions: draw_game_options(); break;
         case Screen::BuildLocation: draw_build_location(); break;
         case Screen::GameFiles: draw_game_files(); break;
+        case Screen::Mods: draw_mods(); break;
         case Screen::UpdateOffer: draw_update_offer(); break;
         case Screen::Downloading: draw_downloading(); break;
         case Screen::Saves: draw_saves(); break;
@@ -925,6 +928,79 @@ void App::draw_build_location() {
     ui_.prompts({{"A", "Select"}, {"B", "Back"}});
 }
 
+void App::draw_mods() {
+    ui_.header("Mods and texture packs", "Changes are used the next time the game starts");
+    static std::vector<b3::ModInfo> mods;
+    static uint64_t pack_files = 0;
+    static int frames = 0;
+    if (frames++ % 180 == 0) {  // look again every few seconds (a mod may have just been copied in)
+        mods = b3::list_mods(b3::mods_dir());
+        pack_files = b3::count_files(b3::texture_pack_dir());
+    }
+    auto save_mods = [this] {
+        std::string err;
+        if (!b3::save_enabled(b3::mods_dir(), mods, &err)) message("Couldn't save the mod list", err);
+    };
+    auto save_pic = [this] {
+        if (fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
+    };
+    std::vector<Ui::Item> items;
+    for (size_t i = 0; i < mods.size(); ++i) {
+        const auto& m = mods[i];
+        std::string note = m.author.empty() ? "" : "by " + m.author;
+        if (!m.version.empty()) note += std::string(note.empty() ? "" : ", ") + "version " + m.version;
+        note += std::string(note.empty() ? "" : ". ") +
+                (m.files == 0 ? "No replacement files found: check the mod's readme for where its files go"
+                              : std::to_string(m.files) + (m.files == 1 ? " file" : " files"));
+        if (m.enabled) note += ". Load order " + std::to_string(i + 1) + " (later wins)";
+        items.push_back({m.name, on_off(m.enabled), true, true, note});
+    }
+    const int n = static_cast<int>(mods.size());
+    if (n == 0)
+        items.push_back({"No mods yet", "", false, false, "Put each mod in its own folder in " + b3::mods_dir().string()});
+    const int first_other = static_cast<int>(items.size());
+    items.push_back({"Texture packs", on_off(pic_.texture_packs), true, true,
+                     pack_files ? std::to_string(pack_files) + " pack files installed"
+                                : "No pack installed. Packs go in " + b3::texture_pack_dir().string()});
+    items.push_back({"Save textures for pack makers", on_off(pic_.texture_dump), true, true,
+                     "Saves every texture the game shows to the texture folder. Slow, many files: leave off to play"});
+    items.push_back({"Open the mods folder", "", false, true, "Desktop Mode only"});
+    items.push_back({"Open the texture folder", "", false, true, "Desktop Mode only"});
+    items.push_back({"Back"});
+    auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 66);
+    auto open_dir = [this](const fs::path& p) {
+        std::error_code ec;
+        fs::create_directories(p, ec);
+        if (!b3::open_external(p.string()))
+            message("Couldn't open the folder", "It's " + p.string() + ". In Game Mode there's nothing to open folders with; "
+                                                   "use Desktop Mode.");
+    };
+    if (sel_ < n && (a == Ui::Act::Left || a == Ui::Act::Right || a == Ui::Act::Activate)) {
+        mods[sel_].enabled = !mods[sel_].enabled;
+        save_mods();
+    } else if (sel_ < n && ui_.in().alt && mods[sel_].enabled && sel_ > 0) {
+        std::swap(mods[sel_], mods[sel_ - 1]);  // load earlier (the one below now wins over it)
+        --sel_;
+        save_mods();
+    } else if (sel_ == first_other && a != Ui::Act::None) {
+        pic_.texture_packs = !pic_.texture_packs;
+        save_pic();
+    } else if (sel_ == first_other + 1 && a != Ui::Act::None) {
+        pic_.texture_dump = !pic_.texture_dump;
+        save_pic();
+    } else if (a == Ui::Act::Activate && sel_ == first_other + 2) {
+        open_dir(b3::mods_dir());
+    } else if (a == Ui::Act::Activate && sel_ == first_other + 3) {
+        open_dir(b3::textures_dir() / "SLUS-20998");
+    } else if ((a == Ui::Act::Activate && sel_ == first_other + 4) || ui_.in().back) {
+        frames = 0;
+        go(Screen::Settings, 5);
+        return;
+    }
+    if (sel_ < n && mods[sel_].enabled && sel_ > 0) ui_.prompts({{"A", "On / Off"}, {"X", "Load earlier"}, {"B", "Back"}});
+    else ui_.prompts({{"A", "Change"}, {"B", "Back"}});
+}
+
 void App::draw_game_options() {
     ui_.header("Graphics and sound", "Changes are saved straight away and used the next time the game starts");
     const auto& rows = b3::game_option_rows();
@@ -957,6 +1033,7 @@ void App::draw_settings() {
         {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, sound and vibration"},
         {"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"},
         {"Game files", disc_location_label(), false, true, "Where the game's disc files go (about 2.4 GB). Your saves and settings stay on internal storage"},
+        {"Mods and texture packs", "", false, true, "Turn mods on and off, and texture pack settings"},
         {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
         {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
         {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},
@@ -969,23 +1046,24 @@ void App::draw_settings() {
         const int d = a == Ui::Act::Right ? 1 : -1;
         if (sel_ == 0) pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
         else if (sel_ == 1) pic_.upscale = (ui + d + 3) % 3 + 1;
-        else if (sel_ == 5) cfg_.always_show_screen = !cfg_.always_show_screen;
-        else if (sel_ == 6) cfg_.check_updates = !cfg_.check_updates;
-        else if (sel_ == 7) cfg_.debug_mode = !cfg_.debug_mode;
+        else if (sel_ == 6) cfg_.always_show_screen = !cfg_.always_show_screen;
+        else if (sel_ == 7) cfg_.check_updates = !cfg_.check_updates;
+        else if (sel_ == 8) cfg_.debug_mode = !cfg_.debug_mode;
         if (sel_ <= 1 && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
-        if (sel_ >= 5 && sel_ <= 7) save_cfg();
+        if (sel_ >= 6 && sel_ <= 8) save_cfg();
     } else if (a == Ui::Act::Activate) {
         if (sel_ == 2) go(Screen::GameOptions);
         else if (sel_ == 3) { build_location_back_ = Screen::Settings; go(Screen::BuildLocation); }
         else if (sel_ == 4) { game_files_back_ = Screen::Settings; go(Screen::GameFiles); }
-        else if (sel_ == 8) {
+        else if (sel_ == 5) go(Screen::Mods);
+        else if (sel_ == 9) {
             Dialog d;
             d.title = "Rebuild the game?";
             d.body = "This runs the build again (60 to 90 minutes if everything has to be compiled). Your saves are backed up first.";
             d.buttons = {"Rebuild", "Cancel"};
             d.on_choice = [this](int i) { if (i == 0) start_install(false); };
             dialog(std::move(d));
-        } else if (sel_ == 9) {
+        } else if (sel_ == 10) {
             Dialog d;
             d.title = "Uninstall?";
             d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -1006,7 +1084,7 @@ void App::draw_settings() {
                 dialog(std::move(c));
             };
             dialog(std::move(d));
-        } else if (sel_ == 10) go(Screen::Start, 1);
+        } else if (sel_ == 11) go(Screen::Start, 1);
     } else if (ui_.in().back) go(Screen::Start, 1);
     ui_.prompts({{"A", "Change"}, {"B", "Back"}});
 }

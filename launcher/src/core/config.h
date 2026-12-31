@@ -23,6 +23,9 @@ struct PictureSettings {
     bool low_delay = false;          // sound_timing: false = steady (200 ms queued), true = low_delay (100 ms, as Beta 1)
     bool rumble = true;              // vibration on/off
     int rumble_strength = 100;       // 0..100
+    // Beta 3: texture packs (on: use a pack if one is installed) and saving the game's textures for pack makers.
+    bool texture_packs = true;
+    bool texture_dump = false;
 };
 struct Choice { std::string value, label, detail; };
 const std::vector<Choice>& widescreen_choices();

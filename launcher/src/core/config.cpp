@@ -113,6 +113,8 @@ PictureSettings parse_picture_settings(const std::string& text) {
         if (key == "fxaa" && (v == "on" || v == "off")) s.fxaa = v == "on";
         if (key == "sharpen" && (v == "on" || v == "off")) s.sharpen = v == "on";
         if (key == "rumble" && (v == "on" || v == "off")) s.rumble = v == "on";
+        if (key == "texture_packs" && (v == "on" || v == "off")) s.texture_packs = v == "on";
+        if (key == "texture_dump" && (v == "on" || v == "off")) s.texture_dump = v == "on";
         if (key == "sound_timing" && (v == "steady" || v == "smooth200")) s.low_delay = false;
         if (key == "sound_timing" && (v == "low_delay" || v == "classic")) s.low_delay = true;
         if (int* f = int_field(s, key)) parse_percent(v, f);
@@ -136,6 +138,8 @@ std::vector<Line> beta2_lines(const PictureSettings& s) {
         {"sound_timing", s.low_delay ? "low_delay" : "steady", !s.low_delay, "steady (smoothest music) or low_delay (if hits sound late)"},
         {"rumble", s.rumble ? "on" : "off", s.rumble, "on or off: controller vibration"},
         {"rumble_strength", std::to_string(s.rumble_strength), s.rumble_strength == 100, "0 to 100, when rumble is on"},
+        {"texture_packs", s.texture_packs ? "on" : "off", s.texture_packs, "on or off: use a texture pack if one is installed"},
+        {"texture_dump", s.texture_dump ? "on" : "off", !s.texture_dump, "off or on: save the game's textures for pack makers (slow)"},
     };
 }
 }  // namespace

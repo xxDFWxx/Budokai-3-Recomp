@@ -1,3 +1,4 @@
+#include "mods.h"
 #include "steam.h"
 
 #include <unistd.h>
@@ -94,6 +95,9 @@ bool exec_game(bool debug, std::string* err) {
     if (!fs::exists(run, ec)) { if (err) *err = "The game isn't built yet (game/run.sh is missing)."; return false; }
     if (chdir(g.c_str()) != 0) { if (err) *err = "Can't open " + g.string(); return false; }
     if (debug) setenv("B3_DEBUG", "1", 1);
+    // Beta 3: where the game finds mods and texture packs (a Steam launch option still wins).
+    setenv("PS2X_MODS_DIR", mods_dir().c_str(), 0);
+    setenv("PS2X_TEXTURES_DIR", textures_dir().c_str(), 0);
     const std::string r = run.string();
     execl("/bin/bash", "bash", r.c_str(), static_cast<char*>(nullptr));
     if (err) *err = "Couldn't start the game.";
