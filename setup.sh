@@ -116,7 +116,7 @@ pcsx2_source() {
             '/3rdparty/simpleini/' '/3rdparty/fast_float/' '/3rdparty/xbyak/' '/3rdparty/include/' \
             '/bin/resources/shaders/opengl/' '/bin/resources/shaders/common/' '/pcsx2/*.h' '/pcsx2/*.cpp' \
             '/pcsx2/ImGui/' '/pcsx2/Host/' '/pcsx2/Input/' '/pcsx2/DebugTools/' '/pcsx2/CDVD/*.h' '/pcsx2/SIO/**/*.h' \
-            '/pcsx2/SIO/*.h' '/pcsx2/USB/*.h' '/pcsx2/CMakeLists.txt' '/cmake/' '/COPYING*' &&
+            '/pcsx2/SIO/*.h' '/pcsx2/USB/*.h' '/pcsx2/CMakeLists.txt' '/cmake/' '/COPYING*' '/3rdparty/soundtouch/' &&
         { [ "$(git rev-parse HEAD 2>/dev/null)" = "$PCSX2_COMMIT" ] || git -c advice.detachedHead=false checkout -q "$PCSX2_COMMIT"; })
     # Our small PCSX2 change (patches/pcsx2-gs-changes.diff: the GIF Transfer guard, round 37). Applied once; skipped when
     # already in the tree.

@@ -118,13 +118,14 @@ If a rights holder asks us to remove anything, we will comply straight away: we 
 
 ## Licence
 
-GPL-3.0. See [LICENSE](LICENSE). PS2Recomp and PCSX2 are both GPL-3.0 licensed, and this project builds on them.
+GPL-3.0. See [LICENSE](LICENSE). PS2Recomp and PCSX2 are both GPL-3.0 licensed, and this project builds on them. The optional "keep pitch" sound mode uses SoundTouch (LGPL-2.1), compiled on your machine from the copy inside PCSX2's source.
 
 ## Credits
 
 - **xxDFWxx**: project lead, testing.
 - **[PS2Recomp](https://github.com/ran-j/PS2Recomp)** by ran-j and contributors: the recompiler and runtime this port is built on.
 - **[PCSX2](https://github.com/PCSX2/pcsx2)** team: the GS renderer used for graphics.
+- **[SoundTouch](https://www.surina.net/soundtouch/)** by Olli Parviainen: the time-stretch behind the "keep pitch" sound mode.
 - The PCSX2 community's widescreen patch for SLUS-20998, on which our widescreen values are based.
 - Other PS2Recomp projects, especially Gitaroo Man Native, for showing what native PS2 ports can do.
 - novapowers' [DBZ Budokai 3 HD Collection recomp](https://github.com/novapowers0/DBZ-Budokai-3-HD-Collection) (Xbox 360 version), whose features inspired parts of our roadmap. We write our own code; none of theirs is used.

@@ -252,6 +252,20 @@ static void test_game_files() {
     fs::remove_all(tmp, ec);
 }
 
+static void test_keep_pitch() {
+    PictureSettings s;
+    CHECK(render_picture_settings("", s).find("keep_pitch") == std::string::npos);
+    step_option(s, "keep_pitch", 1);
+    CHECK(s.keep_pitch && option_value_label(s, "keep_pitch") == "Keep pitch");
+    const std::string t = render_picture_settings("", s);
+    CHECK(t.find("keep_pitch = on") != std::string::npos);
+    CHECK(parse_picture_settings(t).keep_pitch);
+    CHECK(!parse_picture_settings("keep_pitch = maybe\n").keep_pitch);
+    bool row = false;
+    for (const auto& r : game_option_rows()) row = row || r.key == "keep_pitch";
+    CHECK(row);
+}
+
 static void test_controls() {
     // Beta 3 (A5): controls in settings.txt.
     PictureSettings s;
@@ -764,6 +778,7 @@ int main() {
     test_uninstall_moved_build();
     test_game_files();
     test_controls();
+    test_keep_pitch();
     test_notes_plain();
     test_mods();
     test_engine();

@@ -37,6 +37,7 @@ const std::vector<OptionRow>& game_option_rows() {
         {"gamma", "Gamma", "50 is the original"},
         {"volume", "Volume", "The game's sound, 0 to 100"},
         {"sound_timing", "Sound timing", "Steady: smoothest music. Low delay: choose this if hits sound late"},
+        {"keep_pitch", "Music while catching up", "After a slow moment the sound plays a little faster to catch up"},
         {"rumble", "Vibration", "Controller vibration (Steam's own vibration setting also applies)"},
         {"rumble_strength", "Vibration strength", "How strong the vibration is, when it's on"},
     };
@@ -59,6 +60,7 @@ std::string option_value_label(const PictureSettings& s, const std::string& key)
     if (key == "fxaa") return s.fxaa ? "On" : "Off";
     if (key == "rumble") return s.rumble ? "On" : "Off";
     if (key == "sound_timing") return s.low_delay ? "Low delay" : "Steady (default)";
+    if (key == "keep_pitch") return s.keep_pitch ? "Keep pitch" : "Pitch shifts (default)";
     if (int* v = int_field(const_cast<PictureSettings&>(s), key)) return std::to_string(*v);
     return "";
 }
@@ -69,6 +71,7 @@ void step_option(PictureSettings& s, const std::string& key, int direction) {
     if (key == "fxaa") { s.fxaa = !s.fxaa; return; }
     if (key == "rumble") { s.rumble = !s.rumble; return; }
     if (key == "sound_timing") { s.low_delay = !s.low_delay; return; }
+    if (key == "keep_pitch") { s.keep_pitch = !s.keep_pitch; return; }
     if (int* v = int_field(s, key)) {
         const int step = (key == "volume" || key == "rumble_strength") ? 10 : 5;
         *v = std::clamp(*v + d * step, 0, 100);
@@ -304,6 +307,7 @@ PictureSettings parse_picture_settings(const std::string& text) {
         if (key == "texture_dump" && (v == "on" || v == "off")) s.texture_dump = v == "on";
         if (key == "sound_timing" && (v == "steady" || v == "smooth200")) s.low_delay = false;
         if (key == "sound_timing" && (v == "low_delay" || v == "classic")) s.low_delay = true;
+        if (key == "keep_pitch" && (v == "on" || v == "off")) s.keep_pitch = v == "on";
         if (int* f = int_field(s, key)) parse_percent(v, f);
         // Beta 3 controls. As in the game, an invalid value means the default.
         for (int i = 0; i < 16; ++i) {
@@ -334,6 +338,7 @@ std::vector<Line> beta2_lines(const PictureSettings& s) {
         {"gamma", std::to_string(s.gamma), s.gamma == 50, "0 to 100, 50 is the original"},
         {"volume", std::to_string(s.volume), s.volume == 100, "0 to 100"},
         {"sound_timing", s.low_delay ? "low_delay" : "steady", !s.low_delay, "steady (smoothest music) or low_delay (if hits sound late)"},
+        {"keep_pitch", s.keep_pitch ? "on" : "off", !s.keep_pitch, "off or on: when the sound catches up, keep the music's pitch"},
         {"rumble", s.rumble ? "on" : "off", s.rumble, "on or off: controller vibration"},
         {"rumble_strength", std::to_string(s.rumble_strength), s.rumble_strength == 100, "0 to 100, when rumble is on"},
         {"texture_packs", s.texture_packs ? "on" : "off", s.texture_packs, "on or off: use a texture pack if one is installed"},

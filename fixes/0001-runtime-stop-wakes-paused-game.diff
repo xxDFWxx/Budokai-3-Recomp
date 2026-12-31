@@ -1,0 +1,41 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index aa8f209..1773ffe 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -635,8 +635,14 @@ void EeScheduler::run()
+ 
+ void EeScheduler::requestStop()
+ {
+-    m_stopRequested.store(true, std::memory_order_release);
+-    m_checkpointPending.store(true, std::memory_order_release);
++    {
++        // Beta 3 fix: set the flag under the lock the waits use (as requestPause does). Without it, a stop that lands
++        // between a waiter checking the flag and going to sleep wakes nobody, and run() never returns (seen as a hang in
++        // the "quit while paused" test, 26 of 60 runs). Nothing calls this while holding m_eventMutex.
++        std::lock_guard lock(m_eventMutex);
++        m_stopRequested.store(true, std::memory_order_release);
++        m_checkpointPending.store(true, std::memory_order_release);
++    }
+     m_eventCv.notify_all();
+ }
+ 
+diff --git a/ps2xTest/include/MiniTest.h b/ps2xTest/include/MiniTest.h
+index 9fc510b..e3ce09f 100644
+--- a/ps2xTest/include/MiniTest.h
++++ b/ps2xTest/include/MiniTest.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstdlib>
+ #include <functional>
+ #include <string>
+ #include <vector>
+@@ -112,6 +113,9 @@ private:
+ public:
+     static void Case(const std::string& caseName, const TestCaseCallback& fn)
+     {
++        // Beta 3: PS2X_TEST_SUITE=<name> runs that suite alone (to repeat one quickly, e.g. a timing-sensitive one).
++        if (const char* only = std::getenv("PS2X_TEST_SUITE"); only && *only && caseName != only)
++            return;
+         m_cases[caseName] = fn;
+     }
+ 

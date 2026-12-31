@@ -1,0 +1,421 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index dc7a660..e688a6d 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -465,6 +465,18 @@ if(PS2X_PCSX2_GS_DIR)
+     target_link_libraries(ps2_runtime PRIVATE pcsx2gs)
+     target_compile_definitions(ps2_runtime PRIVATE PS2X_HAVE_PCSX2_GS=1)
+ endif()
++# Beta 3 (A2): SoundTouch (LGPL-2.1), from the same PCSX2 checkout, for "keep the music's pitch" (keep_pitch = on).
++set(PS2X_SOUNDTOUCH_DIR "" CACHE PATH "SoundTouch source folder (PCSX2's 3rdparty/soundtouch); empty = from PS2X_PCSX2_SRC if it has it")
++if(NOT PS2X_SOUNDTOUCH_DIR AND PS2X_PCSX2_SRC AND EXISTS "${PS2X_PCSX2_SRC}/3rdparty/soundtouch/CMakeLists.txt")
++    set(PS2X_SOUNDTOUCH_DIR "${PS2X_PCSX2_SRC}/3rdparty/soundtouch")
++endif()
++if(PS2X_SOUNDTOUCH_DIR)
++    if(NOT TARGET pcsx2-soundtouch)
++        add_subdirectory("${PS2X_SOUNDTOUCH_DIR}" "${CMAKE_BINARY_DIR}/soundtouch")
++    endif()
++    target_link_libraries(ps2_runtime PRIVATE pcsx2-soundtouch)
++    target_compile_definitions(ps2_runtime PRIVATE PS2X_HAVE_SOUNDTOUCH=1)
++endif()
+ 
+ file(GLOB_RECURSE KERNEL_SRC_FILES CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel/*.cpp"
+diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
+index 94f1af2..03ea3fb 100644
+--- a/ps2xRuntime/src/lib/player_settings.cpp
++++ b/ps2xRuntime/src/lib/player_settings.cpp
+@@ -31,6 +31,7 @@ namespace player_settings
+             {"rumble_strength", "PS2X_RUMBLE_STRENGTH", "100", Kind::Range, {}, 0, 100},
+             {"texture_packs", "PS2X_TEXTURE_PACKS", "on", Kind::Choice, {"on", "off"}},
+             {"texture_dump", "PS2X_TEXTURE_DUMP", "off", Kind::Choice, {"off", "on"}},
++            {"keep_pitch", "PS2X_KEEP_PITCH", "off", Kind::Choice, {"off", "on"}},
+         };
+         // Beta 3 (A5) controls: button_<name> (which PS2 button it gives) and keys_<name> (keyboard keys), one pair per
+         // PS2 button. Names and environment variables live as long as the program.
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+index 30bb472..f022163 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -11,6 +11,47 @@
+ #include <cstring>
+ #include <string>
+ 
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++#include "SoundTouch.h"
++#endif
++
++// Beta 3 (A2): the time-stretcher and its float buffers. Only the audio callback thread touches it.
++struct Spu2FrameRing::Stretcher
++{
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++    soundtouch::SoundTouch st;
++    std::vector<float> in, out;
++#endif
++};
++
++Spu2FrameRing::~Spu2FrameRing() = default;
++
++bool Spu2FrameRing::setKeepPitch(bool on)
++{
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++    if (!on)
++    {
++        m_stretch.reset();
++        return false;
++    }
++    auto s = std::make_unique<Stretcher>();
++    s->st.setSampleRate(48000u);
++    s->st.setChannels(2u);
++    // PCSX2's defaults for its TimeStretch sync (Host/AudioStreamTypes.h at our pinned d6579d87).
++    s->st.setSetting(SETTING_USE_QUICKSEEK, 0);
++    s->st.setSetting(SETTING_USE_AA_FILTER, 0);
++    s->st.setSetting(SETTING_SEQUENCE_MS, 30);
++    s->st.setSetting(SETTING_SEEKWINDOW_MS, 20);
++    s->st.setSetting(SETTING_OVERLAP_MS, 10);
++    s->st.setTempo(1.0);
++    m_stretch = std::move(s);
++    return true;
++#else
++    (void)on;
++    return false;
++#endif
++}
++
+ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size_t maxLatencyFrames, size_t targetLatencyFrames)
+     : m_samples((capacityFrames + 1u) * 2u),
+       m_capacity(capacityFrames + 1u),
+@@ -83,28 +124,10 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+         queued = m_maxLatency;
+     }
+ 
+-    // Playback rate: 1.0 within 10% of the target, otherwise up to 5% faster (queue long) or slower
+-    // (queue short). The rate only moves with the fill level, so steady producers converge quietly.
+-    double ratio = 1.0;
+-    if (m_targetLatency != 0u)
+-    {
+-        constexpr double kDeadBand = 0.1;
+-        constexpr double kMaxDeviation = 0.05;
+-        const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
+-                                 static_cast<double>(m_targetLatency);
+-        if (m_twoStage)
+-        {
+-            const double a = std::fabs(deviation), sign = deviation < 0.0 ? -1.0 : 1.0;
+-            if (a > m_deadBand)
+-            {
+-                const double gentle = std::min(a - m_deadBand, m_knee - m_deadBand) / (m_knee - m_deadBand) * m_gentleDev;
+-                const double strong = a > m_knee ? std::min((a - m_knee) / (1.0 - m_knee), 1.0) * (m_strongDev - m_gentleDev) : 0.0;
+-                ratio = 1.0 + sign * (gentle + strong);
+-            }
+-        }
+-        else if (deviation > kDeadBand || deviation < -kDeadBand)
+-            ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
+-    }
++    if (m_stretch)
++        return popStretched(out, frames, read, queued);
++
++    const double ratio = catchUpRatio(queued);
+     if (ratio < m_rateLow.load(std::memory_order_relaxed))
+         m_rateLow.store(ratio, std::memory_order_relaxed);
+     if (ratio > m_rateHigh.load(std::memory_order_relaxed))
+@@ -145,6 +168,86 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+     return produced;
+ }
+ 
++// Playback rate: 1.0 within 10% of the target, otherwise up to 5% faster (queue long) or slower
++// (queue short). The rate only moves with the fill level, so steady producers converge quietly.
++double Spu2FrameRing::catchUpRatio(size_t queued) const noexcept
++{
++    double ratio = 1.0;
++    if (m_targetLatency != 0u)
++    {
++        constexpr double kDeadBand = 0.1;
++        constexpr double kMaxDeviation = 0.05;
++        const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
++                                 static_cast<double>(m_targetLatency);
++        if (m_twoStage)
++        {
++            const double a = std::fabs(deviation), sign = deviation < 0.0 ? -1.0 : 1.0;
++            if (a > m_deadBand)
++            {
++                const double gentle = std::min(a - m_deadBand, m_knee - m_deadBand) / (m_knee - m_deadBand) * m_gentleDev;
++                const double strong = a > m_knee ? std::min((a - m_knee) / (1.0 - m_knee), 1.0) * (m_strongDev - m_gentleDev) : 0.0;
++                ratio = 1.0 + sign * (gentle + strong);
++            }
++        }
++        else if (deviation > kDeadBand || deviation < -kDeadBand)
++            ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
++    }
++    return ratio;
++}
++
++// Beta 3 (A2): the same catch-up, but speed changes keep the pitch. The control looks at everything queued, including what
++// SoundTouch holds, so the total delay stays at the target as before.
++size_t Spu2FrameRing::popStretched(int16_t *out, size_t frames, size_t read, size_t queued)
++{
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++    Stretcher &s = *m_stretch;
++    const size_t held = s.st.numUnprocessedSamples() + s.st.numSamples();
++    const double ratio = catchUpRatio(queued + held);
++    if (ratio < m_rateLow.load(std::memory_order_relaxed))
++        m_rateLow.store(ratio, std::memory_order_relaxed);
++    if (ratio > m_rateHigh.load(std::memory_order_relaxed))
++        m_rateHigh.store(ratio, std::memory_order_relaxed);
++    s.st.setTempo(ratio);
++
++    // Feed it from the ring in small steps until it has enough output (or the ring is empty).
++    constexpr size_t kStep = 256u;
++    if (s.in.size() < kStep * 2u)
++        s.in.resize(kStep * 2u);
++    size_t consumed = 0u;
++    while (s.st.numSamples() < frames && consumed < queued)
++    {
++        const size_t n = std::min(kStep, queued - consumed);
++        for (size_t i = 0; i < n; ++i)
++        {
++            const size_t index = (read + consumed + i) % m_capacity;
++            s.in[i * 2u] = static_cast<float>(m_samples[index * 2u]) * (1.0f / 32768.0f);
++            s.in[i * 2u + 1u] = static_cast<float>(m_samples[index * 2u + 1u]) * (1.0f / 32768.0f);
++        }
++        s.st.putSamples(s.in.data(), static_cast<unsigned int>(n));
++        consumed += n;
++    }
++    m_readIndex.store((read + consumed) % m_capacity, std::memory_order_release);
++
++    if (s.out.size() < frames * 2u)
++        s.out.resize(frames * 2u);
++    const size_t produced = s.st.receiveSamples(s.out.data(), static_cast<unsigned int>(frames));
++    for (size_t i = 0; i < produced * 2u; ++i)
++        out[i] = static_cast<int16_t>(std::lrint(std::clamp(s.out[i] * 32768.0f, -32768.0f, 32767.0f)));
++    if (produced < frames)
++    {
++        std::memset(out + produced * 2u, 0, (frames - produced) * 2u * sizeof(int16_t));
++        m_starving = true;
++        m_underruns.fetch_add(1u, std::memory_order_relaxed);
++    }
++    return produced;
++#else
++    (void)read;
++    (void)queued;
++    std::memset(out, 0, frames * 2u * sizeof(int16_t));
++    return 0u;
++#endif
++}
++
+ namespace
+ {
+     constexpr unsigned int kSpu2SampleRate = 48000u;
+@@ -276,11 +379,27 @@ namespace
+     }
+ }
+ 
++namespace
++{
++    // Beta 3 (A2): PS2X_KEEP_PITCH (settings.txt "keep_pitch") = on: catch-up speed changes keep the music's pitch.
++    bool applyKeepPitch(Spu2FrameRing &ring)
++    {
++        const char *e = std::getenv("PS2X_KEEP_PITCH");
++        if (!e || std::strcmp(e, "on") != 0)
++            return false;
++        const bool on = ring.setKeepPitch(true);
++        std::fprintf(stderr, "[audio] keep pitch: %s\n", on ? "on (SoundTouch time-stretch, as PCSX2's TimeStretch)"
++                                                            : "asked for, but this build has no SoundTouch: speed changes shift the pitch");
++        return on;
++    }
++}
++
+ struct Spu2AudioOutput::Impl
+ {
+     AudioSync sync = audioSyncFromEnv(); // declared before ring: members initialise in this order
+     Spu2FrameRing ring{sync.ring, sync.prebuffer, sync.maxLatency, sync.target};
+     bool twoStage = applyAudioSync(ring, sync);
++    bool keepPitch = applyKeepPitch(ring);
+     bool started = false;
+     bool unavailable = false;
+ #if !defined(PLATFORM_VITA)
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
+index 985506b..027ddba 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.h
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
+@@ -33,12 +33,22 @@ public:
+     void setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept;
+     // Lowest and highest playback speed used since the last call (1.0 = normal), for the perf log. Resets on read.
+     void takeRateExtremes(double *lowest, double *highest) noexcept;
++    // Beta 3 (A2): keep the music's pitch while catching up. Playback speed changes go through SoundTouch's time-stretch
++    // (as PCSX2's "TimeStretch" sync does) instead of the resampler, so the tune keeps its key. Call before playing.
++    // Returns false (and changes nothing) in a build without SoundTouch.
++    bool setKeepPitch(bool on);
++    [[nodiscard]] bool keepPitch() const noexcept { return m_stretch != nullptr; }
++    ~Spu2FrameRing();
+ 
+     [[nodiscard]] size_t available() const noexcept;
+     [[nodiscard]] uint64_t underruns() const noexcept { return m_underruns.load(std::memory_order_relaxed); }
+     [[nodiscard]] uint64_t latencyDroppedFrames() const noexcept { return m_latencyDroppedFrames.load(std::memory_order_relaxed); }
+ 
+ private:
++    size_t popStretched(int16_t *out, size_t frames, size_t read, size_t queued);
++    double catchUpRatio(size_t queued) const noexcept;
++    struct Stretcher;
++    std::unique_ptr<Stretcher> m_stretch;
+     std::vector<int16_t> m_samples;
+     size_t m_capacity;
+     size_t m_prebuffer;
+diff --git a/ps2xTest/src/ps2_audio_stream_tests.cpp b/ps2xTest/src/ps2_audio_stream_tests.cpp
+index b9fe8fa..e7f760e 100644
+--- a/ps2xTest/src/ps2_audio_stream_tests.cpp
++++ b/ps2xTest/src/ps2_audio_stream_tests.cpp
+@@ -3,7 +3,11 @@
+ #include "ps2x/iop/iop_subsystem.h"
+ #include "../../ps2xIOP/tests/iop_compat_test_support.h"
+ 
++#include <cmath>
++#include <cstdio>
+ #include <vector>
++#include <memory>
++#include <string>
+ 
+ namespace
+ {
+@@ -17,6 +21,67 @@ namespace
+         }
+         return samples;
+     }
++
++    // Beta 3 (A2) helpers: a 440 Hz tone, and the tone's frequency in played frames (from zero crossings).
++    struct ToneSource
++    {
++        double phase = 0.0;
++        std::vector<int16_t> next(size_t frames)
++        {
++            std::vector<int16_t> v(frames * 2u);
++            for (size_t i = 0; i < frames; ++i)
++            {
++                const int16_t x = static_cast<int16_t>(std::lrint(12000.0 * std::sin(phase)));
++                v[i * 2u] = x;
++                v[i * 2u + 1u] = x;
++                phase += 2.0 * 3.14159265358979323846 * 440.0 / 48000.0;
++            }
++            return v;
++        }
++    };
++    double toneFrequency(const std::vector<int16_t> &frames)
++    {
++        size_t crossings = 0u;
++        for (size_t i = 2u; i < frames.size(); i += 2u)
++            if ((frames[i - 2u] < 0) != (frames[i] < 0))
++                ++crossings;
++        return static_cast<double>(crossings) / 2.0 / (static_cast<double>(frames.size() / 2u) / 48000.0);
++    }
++    // Plays 3 s with the queue held at `fill` frames (topped up before every 480-frame callback). Returns the played
++    // frames of the last 2 s, and the frames taken from the ring per frame played.
++    std::vector<int16_t> playHeld(Spu2FrameRing &ring, size_t fill, double *consumedPerPlayed)
++    {
++        ToneSource tone;
++        std::vector<int16_t> played, out(480u * 2u);
++        uint64_t pushed = 0u, playedFrames = 0u, pushedAtMark = 0u, availAtMark = 0u;
++        const auto first = tone.next(fill);
++        ring.push(first.data(), fill);
++        pushed += fill;
++        for (int cb = 0; cb < 300; ++cb)
++        {
++            const size_t have = ring.available();
++            if (have < fill)
++            {
++                const auto more = tone.next(fill - have);
++                ring.push(more.data(), fill - have);
++                pushed += fill - have;
++            }
++            if (cb == 100)
++            {
++                pushedAtMark = pushed;
++                availAtMark = ring.available();
++            }
++            ring.pop(out.data(), 480u);
++            if (cb >= 100)
++            {
++                played.insert(played.end(), out.begin(), out.end());
++                playedFrames += 480u;
++            }
++        }
++        const uint64_t taken = (pushed - pushedAtMark) + availAtMark - ring.available();
++        *consumedPerPlayed = static_cast<double>(taken) / static_cast<double>(playedFrames);
++        return played;
++    }
+ }
+ 
+ void register_ps2_audio_stream_tests()
+@@ -79,6 +144,74 @@ void register_ps2_audio_stream_tests()
+             t.Equals(near.available(), size_t{50}, "within the dead band one frame is consumed per frame played");
+         });
+ 
++        tc.Run("keep pitch: catching up keeps the tune's frequency (SoundTouch); the old way shifts it", [](TestCase &t)
++        {
++            // Steady sound timing: 200 ms target, two-stage catch-up. A queue held at twice the target plays 5% fast.
++            auto makeRing = [] {
++                auto r = std::make_unique<Spu2FrameRing>(48000u, 9600u, 38400u, 9600u);
++                r->setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++                return r;
++            };
++            double perPlayed = 0.0;
++            auto oldWay = makeRing();
++            const double fOld = toneFrequency(playHeld(*oldWay, 19200u, &perPlayed));
++            t.IsTrue(perPlayed > 1.045 && perPlayed < 1.055, "the old way plays 5% fast: " + std::to_string(perPlayed));
++            t.IsTrue(fOld > 455.0 && fOld < 470.0, "the old way raises the pitch about 5%: " + std::to_string(fOld) + " Hz");
++
++            auto kept = makeRing();
++            if (!kept->setKeepPitch(true))
++            {
++                t.IsFalse(kept->keepPitch(), "a build without SoundTouch says so and plays the old way");
++                return;
++            }
++            const double fKept = toneFrequency(playHeld(*kept, 19200u, &perPlayed));
++            t.IsTrue(perPlayed > 1.04 && perPlayed < 1.06, "keep pitch still catches up 5% fast: " + std::to_string(perPlayed));
++            t.IsTrue(fKept > 436.0 && fKept < 444.0, "keep pitch stays at 440 Hz: " + std::to_string(fKept) + " Hz");
++            t.Equals(static_cast<int>(kept->underruns()), 0, "no gaps while catching up");
++            std::printf("[keep-pitch test] 440 Hz tone at 5%% catch-up: old way %.1f Hz, keep pitch %.1f Hz (%.3f frames taken per frame played)\n",
++                        fOld, fKept, perPlayed);
++        });
++
++        tc.Run("keep pitch: at the target the tone and its level are unchanged", [](TestCase &t)
++        {
++            Spu2FrameRing ring(48000u, 9600u, 38400u, 9600u);
++            ring.setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++            if (!ring.setKeepPitch(true))
++                return;
++            double perPlayed = 0.0;
++            const auto played = playHeld(ring, 9600u, &perPlayed);
++            const double f = toneFrequency(played);
++            double sum = 0.0;
++            for (int16_t x : played)
++                sum += static_cast<double>(x) * x;
++            const double rms = std::sqrt(sum / static_cast<double>(played.size()));
++            t.IsTrue(f > 438.0 && f < 442.0, "440 Hz: " + std::to_string(f));
++            t.IsTrue(perPlayed > 0.995 && perPlayed < 1.005, "normal speed: " + std::to_string(perPlayed));
++            t.IsTrue(rms > 12000.0 / std::sqrt(2.0) * 0.9 && rms < 12000.0 / std::sqrt(2.0) * 1.1, "same loudness: " + std::to_string(rms));
++            t.Equals(static_cast<int>(ring.underruns()), 0, "no gaps");
++            std::printf("[keep-pitch test] at the target: %.1f Hz, rms %.0f (input %.0f), %.4f frames taken per frame played\n", f, rms,
++                        12000.0 / std::sqrt(2.0), perPlayed);
++        });
++
++        tc.Run("keep pitch: running dry pads silence and counts a gap", [](TestCase &t)
++        {
++            Spu2FrameRing ring(48000u, 960u, 38400u, 9600u);
++            ring.setTwoStageCatchUp(false, 0.1, 0.005, 0.5, 0.05);
++            if (!ring.setKeepPitch(true))
++                return;
++            ToneSource tone;
++            const auto some = tone.next(4800u);
++            ring.push(some.data(), 4800u);
++            std::vector<int16_t> out(480u * 2u);
++            for (int i = 0; i < 20; ++i)
++                ring.pop(out.data(), 480u);
++            t.IsTrue(ring.underruns() >= 1u, "the gap is counted");
++            bool silent = true;
++            for (int16_t x : out)
++                silent = silent && x == 0;
++            t.IsTrue(silent, "silence once dry");
++        });
++
+         tc.Run("a full ring drops new frames and a long queue is trimmed to the latency cap", [](TestCase &t)
+         {
+             Spu2FrameRing ring(16u, 1u, 8u);

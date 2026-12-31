@@ -27,6 +27,7 @@ struct PictureSettings {
     // Beta 3: texture packs (on: use a pack if one is installed) and saving the game's textures for pack makers.
     bool texture_packs = true;
     bool texture_dump = false;
+    bool keep_pitch = false;          // Beta 3 (A2): catching up keeps the music's pitch (SoundTouch time-stretch)
     // Beta 3 (A5): "" = the default (the button gives itself; the Beta 1/2 keys).
     std::array<std::string, 16> button_to{};
     std::array<std::string, 16> keys{};
