@@ -1,5 +1,5 @@
 diff --git a/launcher/CMakeLists.txt b/launcher/CMakeLists.txt
-index b3ecb60..b900365 100644
+index 8e33d54..ce5aace 100644
 --- a/launcher/CMakeLists.txt
 +++ b/launcher/CMakeLists.txt
 @@ -13,7 +13,8 @@ option(B3L_BUILD_TESTS "Build the core tests" ON)
@@ -204,7 +204,7 @@ index c20931d..1e3fca4 100644
      execl("/bin/bash", "bash", r.c_str(), static_cast<char*>(nullptr));
      if (err) *err = "Couldn't start the game.";
 diff --git a/launcher/src/ui/app.cpp b/launcher/src/ui/app.cpp
-index 3f80862..c7792b3 100644
+index 2c4f3bd..4582d69 100644
 --- a/launcher/src/ui/app.cpp
 +++ b/launcher/src/ui/app.cpp
 @@ -10,6 +10,7 @@
@@ -240,7 +240,7 @@ index 3f80862..c7792b3 100644
          case Screen::UpdateOffer: draw_update_offer(); break;
          case Screen::Downloading: draw_downloading(); break;
          case Screen::Saves: draw_saves(); break;
-@@ -791,6 +794,79 @@ void App::draw_build_location() {
+@@ -815,6 +818,79 @@ void App::draw_build_location() {
      ui_.prompts({{"A", "Select"}, {"B", "Back"}});
  }
  
@@ -320,7 +320,7 @@ index 3f80862..c7792b3 100644
  void App::draw_game_options() {
      ui_.header("Graphics and sound", "Changes are saved straight away and used the next time the game starts");
      const auto& rows = b3::game_option_rows();
-@@ -822,6 +898,7 @@ void App::draw_settings() {
+@@ -846,6 +922,7 @@ void App::draw_settings() {
          {"Resolution", up[ui].label, true, true, up[ui].detail},
          {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, sound and vibration"},
          {"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"},
@@ -328,7 +328,7 @@ index 3f80862..c7792b3 100644
          {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
          {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
          {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},
-@@ -834,22 +911,23 @@ void App::draw_settings() {
+@@ -858,22 +935,23 @@ void App::draw_settings() {
          const int d = a == Ui::Act::Right ? 1 : -1;
          if (sel_ == 0) pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
          else if (sel_ == 1) pic_.upscale = (ui + d + 3) % 3 + 1;
@@ -358,7 +358,7 @@ index 3f80862..c7792b3 100644
              Dialog d;
              d.title = "Uninstall?";
              d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
-@@ -870,7 +948,7 @@ void App::draw_settings() {
+@@ -894,7 +972,7 @@ void App::draw_settings() {
                  dialog(std::move(c));
              };
              dialog(std::move(d));
@@ -389,10 +389,10 @@ index 841fa5a..917205f 100644
      Screen build_location_back_ = Screen::Settings;  // where B goes from BuildLocation
      void draw_update_offer();
 diff --git a/launcher/tests/test_core.cpp b/launcher/tests/test_core.cpp
-index e06c24f..0dd6c85 100644
+index 263909d..5ec8527 100644
 --- a/launcher/tests/test_core.cpp
 +++ b/launcher/tests/test_core.cpp
-@@ -8,6 +8,7 @@
+@@ -9,6 +9,7 @@
  #include <vector>
  
  #include "../src/core/steam.h"
@@ -400,8 +400,8 @@ index e06c24f..0dd6c85 100644
  #include "../src/core/storage.h"
  #include "../src/core/config.h"
  #include "../src/core/disc.h"
-@@ -172,6 +173,53 @@ static void test_storage() {
-     if (!keep.empty()) setenv("B3_WORK", keep.c_str(), 1);
+@@ -192,6 +193,53 @@ static void test_notes_plain() {
+     CHECK(b3::notes_as_plain_text("a [broken link( b", "x") == "a [broken link( b");
  }
  
 +static void test_mods() {
@@ -454,10 +454,10 @@ index e06c24f..0dd6c85 100644
  static void test_uninstall_moved_build() {
      // Uninstall removes a moved build folder (our own name only) and nothing else on that drive.
      const fs::path tmp = fs::temp_directory_path() / ("b3-uninst-" + std::to_string(getpid()));
-@@ -517,6 +565,7 @@ int main() {
-     test_config_beta2();
+@@ -586,6 +634,7 @@ int main() {
      test_storage();
      test_uninstall_moved_build();
+     test_notes_plain();
 +    test_mods();
      test_engine();
      test_update();
