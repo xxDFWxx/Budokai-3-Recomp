@@ -57,8 +57,8 @@ Applies after the Beta 2 chain: `patches/all-runtime-changes.diff`, `beta2/rumbl
 
 ## Launcher (chat, 29 Dec): `0002-launcher-mods-screen.diff`
 
-A patch on beta2-prep's launcher (kept out of the branch itself so Beta 2's launcher doesn't change). Checked: applies to
-a clean checkout, builds, launcher tests 209 of 209 (new: mods list order from enabled.txt, missing mods dropped,
+A patch on beta2-prep's launcher (kept out of the branch itself so Beta 2's launcher doesn't change). Refreshed 31 Dec for
+beta2-prep at 1cc0ad3: applies, builds, launcher tests 227 of 227 (was 209 of 209 on the older launcher) (new: mods list order from enabled.txt, missing mods dropped,
 mod.txt name/author/version, file counts, saving and reloading the order, texture settings in settings.txt).
 
 - Settings gains "Mods and texture packs" (item 5; the items below it shift by one, including the debug uninstall
