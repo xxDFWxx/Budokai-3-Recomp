@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <sstream>
 
@@ -103,6 +104,192 @@ static std::string value_of(const std::string& line, std::string* key) {
     return trim(l.substr(eq + 1));
 }
 
+const std::vector<ControlButton>& control_buttons() {
+    static const std::vector<ControlButton> b = {
+        {"up", "Up", "D-pad up", "up w"},        {"down", "Down", "D-pad down", "down s"},
+        {"left", "Left", "D-pad left", "left a"}, {"right", "Right", "D-pad right", "right d"},
+        {"cross", "Cross", "A", "x space"},       {"circle", "Circle", "B", "c escape"},
+        {"square", "Square", "X", "z kp_0"},      {"triangle", "Triangle", "Y", "v kp_1"},
+        {"l1", "L1", "L1", "q"},                  {"r1", "R1", "R1", "e"},
+        {"l2", "L2", "L2", "left_shift"},         {"r2", "R2", "R2", "right_shift"},
+        {"start", "Start", "Menu", "enter kp_enter"}, {"select", "Select", "View", "tab"},
+        {"l3", "L3", "Left stick click", "none"}, {"r3", "R3", "Right stick click", "none"},
+    };
+    return b;
+}
+
+const std::vector<std::pair<const char*, int>>& key_names() {
+    // Generated from raylib.h (the same names and order as the game's list).
+    static const std::vector<std::pair<const char*, int>> k = {
+{"a", 65},
+{"b", 66},
+{"c", 67},
+{"d", 68},
+{"e", 69},
+{"f", 70},
+{"g", 71},
+{"h", 72},
+{"i", 73},
+{"j", 74},
+{"k", 75},
+{"l", 76},
+{"m", 77},
+{"n", 78},
+{"o", 79},
+{"p", 80},
+{"q", 81},
+{"r", 82},
+{"s", 83},
+{"t", 84},
+{"u", 85},
+{"v", 86},
+{"w", 87},
+{"x", 88},
+{"y", 89},
+{"z", 90},
+{"0", 48},
+{"1", 49},
+{"2", 50},
+{"3", 51},
+{"4", 52},
+{"5", 53},
+{"6", 54},
+{"7", 55},
+{"8", 56},
+{"9", 57},
+{"f1", 290},
+{"f2", 291},
+{"f3", 292},
+{"f4", 293},
+{"f5", 294},
+{"f6", 295},
+{"f7", 296},
+{"f8", 297},
+{"f9", 298},
+{"f10", 299},
+{"f11", 300},
+{"f12", 301},
+{"kp_0", 320},
+{"kp_1", 321},
+{"kp_2", 322},
+{"kp_3", 323},
+{"kp_4", 324},
+{"kp_5", 325},
+{"kp_6", 326},
+{"kp_7", 327},
+{"kp_8", 328},
+{"kp_9", 329},
+{"up", 265},
+{"down", 264},
+{"left", 263},
+{"right", 262},
+{"space", 32},
+{"enter", 257},
+{"escape", 256},
+{"tab", 258},
+{"backspace", 259},
+{"insert", 260},
+{"delete", 261},
+{"home", 268},
+{"end", 269},
+{"page_up", 266},
+{"page_down", 267},
+{"left_shift", 340},
+{"right_shift", 344},
+{"left_control", 341},
+{"right_control", 345},
+{"left_alt", 342},
+{"right_alt", 346},
+{"kp_enter", 335},
+{"kp_add", 334},
+{"kp_subtract", 333},
+{"kp_multiply", 332},
+{"kp_divide", 331},
+{"kp_decimal", 330},
+{"comma", 44},
+{"period", 46},
+{"slash", 47},
+{"semicolon", 59},
+{"apostrophe", 39},
+{"minus", 45},
+{"equal", 61},
+{"left_bracket", 91},
+{"right_bracket", 93},
+{"backslash", 92},
+{"grave", 96}
+    };
+    return k;
+}
+int key_code_of(const std::string& name) {
+    for (const auto& [n, c] : key_names()) if (name == n) return c;
+    return 0;
+}
+std::string key_name_of(int code) {
+    for (const auto& [n, c] : key_names()) if (code == c) return n;
+    return "";
+}
+std::string key_label(const std::string& name) {
+    if (name.size() == 1) return std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(name[0]))));
+    std::string out = name;
+    if (out.rfind("kp_", 0) == 0) out = "keypad " + out.substr(3);
+    for (char& c : out) if (c == '_') c = ' ';
+    if (!out.empty()) out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+namespace {
+std::vector<std::string> key_words(const std::string& v) {
+    std::vector<std::string> w;
+    std::string cur;
+    for (char c : v + " ") {
+        if (c == ' ' || c == '\t' || c == ',') { if (!cur.empty()) w.push_back(lower(cur)); cur.clear(); }
+        else cur += c;
+    }
+    return w;
+}
+}  // namespace
+bool valid_key_list(const std::string& v) {
+    const auto w = key_words(v);
+    if (w.empty()) return false;
+    if (w.size() == 1 && w[0] == "none") return true;
+    if (w.size() > 4) return false;
+    for (const auto& x : w) if (key_code_of(x) == 0) return false;
+    return true;
+}
+std::string normal_key_list(const std::string& v) {
+    if (!valid_key_list(v)) return "";
+    std::vector<std::string> seen;
+    for (const auto& x : key_words(v)) if (std::find(seen.begin(), seen.end(), x) == seen.end()) seen.push_back(x);
+    std::string out;
+    for (const auto& x : seen) out += (out.empty() ? "" : " ") + x;
+    return out;
+}
+std::string button_target(const PictureSettings& s, int i) {
+    return s.button_to[i].empty() ? control_buttons()[i].name : s.button_to[i];
+}
+void step_button(PictureSettings& s, int i, int direction) {
+    const auto& b = control_buttons();
+    const int n = static_cast<int>(b.size());
+    int at = 0;
+    for (int j = 0; j < n; ++j) if (button_target(s, i) == b[j].name) at = j;
+    at = ((at + direction) % n + n) % n;
+    s.button_to[i] = b[at].name == std::string(b[i].name) ? "" : b[at].name;
+}
+std::string keys_of(const PictureSettings& s, int i) {
+    return s.keys[i].empty() ? control_buttons()[i].default_keys : s.keys[i];
+}
+void set_keys(PictureSettings& s, int i, const std::string& list) {
+    const std::string n = normal_key_list(list);
+    s.keys[i] = n.empty() || n == normal_key_list(control_buttons()[i].default_keys) ? "" : n;
+}
+void reset_controls(PictureSettings& s) {
+    s.button_to = {};
+    s.keys = {};
+}
+bool controls_changed(const PictureSettings& s) {
+    for (int i = 0; i < 16; ++i) if (!s.button_to[i].empty() || !s.keys[i].empty()) return true;
+    return false;
+}
+
 PictureSettings parse_picture_settings(const std::string& text) {
     PictureSettings s;
     for (const auto& line : split_lines(text)) {
@@ -118,6 +305,17 @@ PictureSettings parse_picture_settings(const std::string& text) {
         if (key == "sound_timing" && (v == "steady" || v == "smooth200")) s.low_delay = false;
         if (key == "sound_timing" && (v == "low_delay" || v == "classic")) s.low_delay = true;
         if (int* f = int_field(s, key)) parse_percent(v, f);
+        // Beta 3 controls. As in the game, an invalid value means the default.
+        for (int i = 0; i < 16; ++i) {
+            const std::string name = control_buttons()[i].name;
+            if (key == "button_" + name) {
+                const std::string t = lower(v);
+                bool ok = false;
+                for (const auto& b : control_buttons()) ok = ok || t == b.name;
+                if (ok) s.button_to[i] = t == name ? "" : t;
+            }
+            if (key == "keys_" + name && valid_key_list(v)) set_keys(s, i, v);
+        }
     }
     return s;
 }
@@ -126,7 +324,7 @@ namespace {
 // The Beta 2 lines: key, the value as written, whether it's the default, and its comment.
 struct Line { std::string key, value; bool is_default; std::string comment; };
 std::vector<Line> beta2_lines(const PictureSettings& s) {
-    return {
+    std::vector<Line> lines = {
         {"fxaa", s.fxaa ? "on" : "off", !s.fxaa, "off or on: smooths jagged edges"},
         {"sharpen", s.sharpen ? "on" : "off", !s.sharpen, "off or on: sharper picture (CAS)"},
         {"sharpen_strength", std::to_string(s.sharpen_strength), s.sharpen_strength == 50, "0 to 100, when sharpen is on"},
@@ -141,6 +339,18 @@ std::vector<Line> beta2_lines(const PictureSettings& s) {
         {"texture_packs", s.texture_packs ? "on" : "off", s.texture_packs, "on or off: use a texture pack if one is installed"},
         {"texture_dump", s.texture_dump ? "on" : "off", !s.texture_dump, "off or on: save the game's textures for pack makers (slow)"},
     };
+    // Beta 3 controls: written only when changed (or already in the file), like the Beta 2 keys.
+    for (int i = 0; i < 16; ++i) {
+        const auto& b = control_buttons()[i];
+        lines.push_back({std::string("button_") + b.name, button_target(s, i), s.button_to[i].empty(),
+                         std::string("which button ") + b.label + " gives: up, down, left, right, cross, circle, square, triangle, l1, r1, l2, r2, start, select, l3, r3"});
+    }
+    for (int i = 0; i < 16; ++i) {
+        const auto& b = control_buttons()[i];
+        lines.push_back({std::string("keys_") + b.name, keys_of(s, i), s.keys[i].empty(),
+                         std::string("keyboard keys for ") + b.label + " (up to 4, spaces between), or none"});
+    }
+    return lines;
 }
 }  // namespace
 

@@ -20,7 +20,7 @@ enum class Screen {
     Splash,          // later starts: "hold Select for options", then straight into the game
     Welcome, ResumeAsk, FindDisc, Browse, Checking, DiscResult, SystemProblems, PickShape, PickRes, Confirm,
     Installing, InstallFailed, AddToSteam, Done,
-    Start, Settings, GameOptions, BuildLocation, GameFiles, Mods, UpdateOffer, Downloading, Saves, RestoreList, Help, Removed,
+    Start, Settings, GameOptions, Controls, BuildLocation, GameFiles, Mods, UpdateOffer, Downloading, Saves, RestoreList, Help, Removed,
 };
 
 struct Dialog {
@@ -83,6 +83,9 @@ private:
     std::string build_location_label() const;
     Screen build_location_back_ = Screen::Settings;  // where B goes from BuildLocation
     void draw_game_files();  // Beta 3: where the disc files go
+    void draw_controls();    // Beta 3: button swap and keyboard keys
+    int controls_capture_ = -1;  // Controls: the button whose keyboard key is being chosen (-1 = none)
+    int settings_row(const std::string& id) const;
     std::string disc_location_label() const;
     Screen game_files_back_ = Screen::Settings;  // where B goes from GameFiles
     void draw_update_offer();

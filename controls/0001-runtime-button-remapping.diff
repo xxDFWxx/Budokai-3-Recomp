@@ -1,0 +1,722 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 100cd16..dc7a660 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -387,6 +387,7 @@ add_library(ps2_runtime STATIC
+     src/lib/host/rumble.cpp
+     src/lib/host/host_rumble.cpp
+     src/lib/host/quickmenu_combo.cpp
++    src/lib/host/controls.cpp
+     src/lib/host/quickmenu_panel.cpp
+     src/lib/host/quickmenu_ui.cpp
+     src/lib/host/afs_overlay.cpp
+diff --git a/ps2xRuntime/src/lib/host/controls.cpp b/ps2xRuntime/src/lib/host/controls.cpp
+new file mode 100644
+index 0000000..698cef9
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/controls.cpp
+@@ -0,0 +1,261 @@
++// Beta 3 (A5): button remapping. See controls.h.
++#include "controls.h"
++
++#include "raylib.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdio>
++#include <cstdlib>
++#include <sstream>
++
++namespace controls
++{
++    const std::vector<Button> &buttons()
++    {
++        // Masks as in ps2_pad.cpp. Default keys are the Beta 1/2 keyboard layout, unchanged.
++        static const std::vector<Button> b = {
++            {"up", "Up", 0x0010u, "up w"},
++            {"down", "Down", 0x0040u, "down s"},
++            {"left", "Left", 0x0080u, "left a"},
++            {"right", "Right", 0x0020u, "right d"},
++            {"cross", "Cross", 0x4000u, "x space"},
++            {"circle", "Circle", 0x2000u, "c escape"},
++            {"square", "Square", 0x8000u, "z kp_0"},
++            {"triangle", "Triangle", 0x1000u, "v kp_1"},
++            {"l1", "L1", 0x0400u, "q"},
++            {"r1", "R1", 0x0800u, "e"},
++            {"l2", "L2", 0x0100u, "left_shift"},
++            {"r2", "R2", 0x0200u, "right_shift"},
++            {"start", "Start", 0x0008u, "enter kp_enter"},
++            {"select", "Select", 0x0001u, "tab"},
++            {"l3", "L3", 0x0002u, "none"},
++            {"r3", "R3", 0x0004u, "none"},
++        };
++        return b;
++    }
++
++    int indexOf(const std::string &name)
++    {
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            if (name == b[i].name)
++                return static_cast<int>(i);
++        return -1;
++    }
++
++    Table identity()
++    {
++        Table t{};
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            t[i] = b[i].mask;
++        return t;
++    }
++
++    uint16_t remap(const Table &t, uint16_t pressed)
++    {
++        uint16_t out = 0u;
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            if (pressed & b[i].mask)
++                out |= t[i];
++        return out;
++    }
++
++    bool anySwapped(const Table &t) { return t != identity(); }
++
++    namespace
++    {
++        std::string envName(const char *prefix, const char *button)
++        {
++            std::string s = prefix;
++            for (const char *c = button; *c; ++c)
++                s += static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
++            return s;
++        }
++    }
++
++    const Table &activeTable()
++    {
++        static const Table t = []
++        {
++            const Table table = tableFrom([](const char *name) {
++                const char *v = std::getenv(envName("PS2X_BUTTON_", name).c_str());
++                return std::string(v ? v : "");
++            });
++            if (anySwapped(table))
++            {
++                std::string line;
++                const auto &b = buttons();
++                for (std::size_t i = 0; i < b.size(); ++i)
++                    if (table[i] != b[i].mask)
++                        for (const auto &to : b)
++                            if (to.mask == table[i])
++                                line += std::string(line.empty() ? "" : ", ") + b[i].label + " -> " + to.label;
++                std::fprintf(stderr, "[controls] buttons swapped: %s\n", line.c_str());
++            }
++            return table;
++        }();
++        return t;
++    }
++
++    namespace
++    {
++        struct KeyName
++        {
++            const char *name;
++            int code;
++        };
++        const std::vector<KeyName> &keyNames()
++        {
++            static const std::vector<KeyName> k = []
++            {
++                std::vector<KeyName> v;
++                static const char *letters[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
++                                                "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"};
++                for (int i = 0; i < 26; ++i)
++                    v.push_back({letters[i], KEY_A + i});
++                static const char *digits[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
++                for (int i = 0; i < 10; ++i)
++                    v.push_back({digits[i], KEY_ZERO + i});
++                static const char *fkeys[] = {"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"};
++                for (int i = 0; i < 12; ++i)
++                    v.push_back({fkeys[i], KEY_F1 + i});
++                static const char *kp[] = {"kp_0", "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7", "kp_8", "kp_9"};
++                for (int i = 0; i < 10; ++i)
++                    v.push_back({kp[i], KEY_KP_0 + i});
++                const KeyName rest[] = {
++                    {"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT},
++                    {"space", KEY_SPACE}, {"enter", KEY_ENTER}, {"escape", KEY_ESCAPE}, {"tab", KEY_TAB},
++                    {"backspace", KEY_BACKSPACE}, {"insert", KEY_INSERT}, {"delete", KEY_DELETE}, {"home", KEY_HOME},
++                    {"end", KEY_END}, {"page_up", KEY_PAGE_UP}, {"page_down", KEY_PAGE_DOWN},
++                    {"left_shift", KEY_LEFT_SHIFT}, {"right_shift", KEY_RIGHT_SHIFT},
++                    {"left_control", KEY_LEFT_CONTROL}, {"right_control", KEY_RIGHT_CONTROL},
++                    {"left_alt", KEY_LEFT_ALT}, {"right_alt", KEY_RIGHT_ALT},
++                    {"kp_enter", KEY_KP_ENTER}, {"kp_add", KEY_KP_ADD}, {"kp_subtract", KEY_KP_SUBTRACT},
++                    {"kp_multiply", KEY_KP_MULTIPLY}, {"kp_divide", KEY_KP_DIVIDE}, {"kp_decimal", KEY_KP_DECIMAL},
++                    {"comma", KEY_COMMA}, {"period", KEY_PERIOD}, {"slash", KEY_SLASH}, {"semicolon", KEY_SEMICOLON},
++                    {"apostrophe", KEY_APOSTROPHE}, {"minus", KEY_MINUS}, {"equal", KEY_EQUAL},
++                    {"left_bracket", KEY_LEFT_BRACKET}, {"right_bracket", KEY_RIGHT_BRACKET},
++                    {"backslash", KEY_BACKSLASH}, {"grave", KEY_GRAVE}};
++                for (const auto &r : rest)
++                    v.push_back(r);
++                return v;
++            }();
++            return k;
++        }
++
++        std::vector<std::string> words(const std::string &value)
++        {
++            std::vector<std::string> out;
++            std::istringstream in(value);
++            std::string w;
++            while (in >> w)
++            {
++                for (char &c : w)
++                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++                out.push_back(w);
++            }
++            return out;
++        }
++    }
++
++    int keyCode(const std::string &name)
++    {
++        for (const auto &k : keyNames())
++            if (name == k.name)
++                return k.code;
++        return 0;
++    }
++
++    std::string keyName(int code)
++    {
++        for (const auto &k : keyNames())
++            if (code == k.code)
++                return k.name;
++        return "";
++    }
++
++    bool validKeyList(const std::string &value)
++    {
++        const auto w = words(value);
++        if (w.empty())
++            return false;
++        if (w.size() == 1 && w[0] == "none")
++            return true;
++        if (w.size() > 4)
++            return false;
++        for (const auto &x : w)
++            if (keyCode(x) == 0)
++                return false;
++        return true;
++    }
++
++    std::vector<int> parseKeyList(const std::string &value)
++    {
++        std::vector<int> out;
++        if (!validKeyList(value))
++            return out;
++        for (const auto &x : words(value))
++            if (const int c = keyCode(x); c != 0 && std::find(out.begin(), out.end(), c) == out.end())
++                out.push_back(c);
++        return out;
++    }
++
++    const std::vector<std::vector<int>> &activeKeys()
++    {
++        static const std::vector<std::vector<int>> keys = []
++        {
++            std::vector<std::vector<int>> k;
++            bool changed = false;
++            for (const auto &b : buttons())
++            {
++                const char *v = std::getenv(envName("PS2X_KEYS_", b.name).c_str());
++                const bool use = v && *v && validKeyList(v);
++                k.push_back(parseKeyList(use ? v : b.defaultKeys));
++                changed = changed || (use && parseKeyList(v) != parseKeyList(b.defaultKeys));
++            }
++            if (changed)
++            {
++                std::string line;
++                const auto &b = buttons();
++                for (std::size_t i = 0; i < b.size(); ++i)
++                {
++                    std::string names;
++                    for (int c : k[i])
++                        names += (names.empty() ? "" : " ") + keyName(c);
++                    line += std::string(i ? ", " : "") + b[i].label + " " + (names.empty() ? "none" : names);
++                }
++                std::fprintf(stderr, "[controls] keyboard: %s\n", line.c_str());
++            }
++            return k;
++        }();
++        return keys;
++    }
++
++    uint16_t padMaskForKey(int key)
++    {
++        uint16_t mask = 0u;
++        const auto &k = activeKeys();
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            if (std::find(k[i].begin(), k[i].end(), key) != k[i].end())
++                mask |= b[i].mask;
++        return mask;
++    }
++
++    const std::vector<int> &allBoundKeys()
++    {
++        static const std::vector<int> all = []
++        {
++            std::vector<int> v;
++            for (const auto &list : activeKeys())
++                for (int c : list)
++                    if (std::find(v.begin(), v.end(), c) == v.end())
++                        v.push_back(c);
++            return v;
++        }();
++        return all;
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/controls.h b/ps2xRuntime/src/lib/host/controls.h
+new file mode 100644
+index 0000000..02c31b2
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/controls.h
+@@ -0,0 +1,67 @@
++// Beta 3 (A5): button remapping.
++//
++// Two separate things, both read from settings.txt through player_settings (and their launch options):
++//  - Button swap, for every input (the Steam Deck's own controller, Steam's or another gamepad, and the keyboard):
++//    button_<name> = <name> says which PS2 button that button gives. button_cross = square makes Cross act as Square.
++//    The default is each button giving itself. It is applied to what the game receives, after the quick menu has
++//    looked at the real buttons, so holding Select still opens the quick menu whatever Select is swapped to.
++//  - Keyboard keys: keys_<name> = key names (spaces between), or "none". keys_cross = x space is the default.
++//    The defaults are exactly the keys Beta 1 and 2 used.
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace controls
++{
++    struct Button
++    {
++        const char *name;  // in settings.txt: up, down, ..., cross, ..., l3, r3
++        const char *label; // for messages and the launcher: "Cross", "L1", ...
++        uint16_t mask;     // PS2 pad bit (pressed = 1 in this module)
++        const char *defaultKeys;
++    };
++    // The 16 PS2 buttons, in settings order.
++    const std::vector<Button> &buttons();
++    int indexOf(const std::string &name); // -1 if unknown
++
++    // target[i] = the mask button i gives. Identity by default.
++    using Table = std::array<uint16_t, 16>;
++    Table identity();
++    // Builds the table from button_<name> values (getValue(name) returns "" when not set; unknown names are ignored).
++    template <typename GetValue>
++    Table tableFrom(GetValue getValue)
++    {
++        Table t = identity();
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++        {
++            const std::string v = getValue(b[i].name);
++            const int j = indexOf(v);
++            if (j >= 0)
++                t[i] = b[static_cast<std::size_t>(j)].mask;
++        }
++        return t;
++    }
++    // pressed: PS2 buttons pressed (1 = down). Returns what the game should see.
++    uint16_t remap(const Table &t, uint16_t pressed);
++    // The table from the environment (PS2X_BUTTON_<NAME>, which player_settings sets from the file). Read once.
++    const Table &activeTable();
++    bool anySwapped(const Table &t);
++
++    // Keyboard. Key names are lower case: a..z, 0..9, f1..f12, up, down, left, right, space, enter, escape, tab,
++    // backspace, insert, delete, home, end, page_up, page_down, left_shift, right_shift, left_control, right_control,
++    // left_alt, right_alt, kp_0..kp_9, kp_enter, kp_add, kp_subtract, kp_multiply, kp_divide, kp_decimal, comma,
++    // period, slash, semicolon, apostrophe, minus, equal, left_bracket, right_bracket, backslash, grave.
++    int keyCode(const std::string &name);         // raylib KEY_* value, 0 if unknown
++    std::string keyName(int code);                // "" if not in the list
++    bool validKeyList(const std::string &value);  // "none", or one or more known names separated by spaces
++    std::vector<int> parseKeyList(const std::string &value);
++
++    // For each PS2 button, the keys that press it (from PS2X_KEYS_<NAME>, else the default). Read once.
++    const std::vector<std::vector<int>> &activeKeys();
++    uint16_t padMaskForKey(int key);              // which PS2 buttons this key presses (keyboard layout in use)
++    const std::vector<int> &allBoundKeys();       // every key that presses something
++}
+diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
+index 2bdcfd9..94f1af2 100644
+--- a/ps2xRuntime/src/lib/player_settings.cpp
++++ b/ps2xRuntime/src/lib/player_settings.cpp
+@@ -1,5 +1,6 @@
+ // Beta 2 prep: the player settings file. See player_settings.h.
+ #include "player_settings.h"
++#include "host/controls.h"
+ 
+ #include <cctype>
+ #include <cstdio>
+@@ -12,7 +13,9 @@ namespace player_settings
+     {
+         // Beta 1 keys first, unchanged. Graphics names match PCSX2's Pcsx2Config::GSOptions at our pinned commit
+         // (d6579d87): FXAA, CASMode/CAS_Sharpness, ShadeBoost_* (u8, default 50 each). See gs_options.cpp.
+-        static const std::vector<Key> k = {
++        static const std::vector<Key> k = []
++        {
++        std::vector<Key> k = {
+             {"widescreen", "PS2X_WIDESCREEN", "4:3", Kind::Choice, {"4:3", "16:10", "16:9", "auto"}},
+             {"upscale", "PS2X_GS_UPSCALE", "1", Kind::Choice, {"1", "2", "3"}},
+             {"fxaa", "PS2X_FXAA", "off", Kind::Choice, {"off", "on"}},
+@@ -29,11 +32,49 @@ namespace player_settings
+             {"texture_packs", "PS2X_TEXTURE_PACKS", "on", Kind::Choice, {"on", "off"}},
+             {"texture_dump", "PS2X_TEXTURE_DUMP", "off", Kind::Choice, {"off", "on"}},
+         };
++        // Beta 3 (A5) controls: button_<name> (which PS2 button it gives) and keys_<name> (keyboard keys), one pair per
++        // PS2 button. Names and environment variables live as long as the program.
++        static std::vector<std::string> text;
++        const auto &b = controls::buttons();
++        text.reserve(b.size() * 4);
++        std::vector<const char *> names;
++        for (const auto &x : b)
++            names.push_back(x.name);
++        for (const auto &x : b)
++        {
++            std::string up = x.name;
++            for (char &c : up)
++                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
++            text.push_back(std::string("button_") + x.name);
++            const char *bn = text.back().c_str();
++            text.push_back("PS2X_BUTTON_" + up);
++            const char *be = text.back().c_str();
++            Key bk{bn, be, x.name, Kind::Choice, names};
++            bk.quiet = true;
++            k.push_back(bk);
++        }
++        for (const auto &x : b)
++        {
++            std::string up = x.name;
++            for (char &c : up)
++                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
++            text.push_back(std::string("keys_") + x.name);
++            const char *kn = text.back().c_str();
++            text.push_back("PS2X_KEYS_" + up);
++            const char *ke = text.back().c_str();
++            Key kk{kn, ke, x.defaultKeys, Kind::Keys, {}};
++            kk.quiet = true;
++            k.push_back(kk);
++        }
++        return k;
++        }();
+         return k;
+     }
+ 
+     bool valid(const Key &key, const std::string &value)
+     {
++        if (key.kind == Kind::Keys)
++            return controls::validKeyList(value);
+         if (key.kind == Kind::Choice)
+         {
+             for (const char *c : key.choices)
+@@ -63,6 +104,8 @@ namespace player_settings
+         {
+             if (k.kind == Kind::Range)
+                 return "a number from " + std::to_string(k.min) + " to " + std::to_string(k.max);
++            if (k.kind == Kind::Keys)
++                return "\"none\" or up to 4 key names separated by spaces (e.g. x space)";
+             std::string s;
+             for (std::size_t i = 0; i < k.choices.size(); ++i)
+                 s += std::string(i ? (i + 1 == k.choices.size() ? " or " : ", ") : "") + k.choices[i];
+@@ -178,6 +221,7 @@ namespace player_settings
+ 
+         const std::vector<Key> &k = keys();
+         std::string summary;
++        int controlsChanged = 0;
+         for (std::size_t i = 0; i < k.size(); ++i)
+         {
+             // Hand the value on: file values only where no launch option is set (overwrite 0), replacements of an invalid
+@@ -187,9 +231,18 @@ namespace player_settings
+             const char *env = std::getenv(k[i].env);
+             if (env && *env && !valid(k[i], env))
+                 setenv(k[i].env, r[i].value.c_str(), 1);
+-            summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++            const bool isDefault = r[i].from == "default" ||
++                                   (k[i].kind == Kind::Keys ? controls::parseKeyList(r[i].value) == controls::parseKeyList(k[i].def)
++                                                            : r[i].value == k[i].def);
++            if (k[i].quiet && isDefault)
++                ; // Beta 3 controls: 32 keys; the summary shows only the changed ones
++            else
++                summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++            if (k[i].quiet && !isDefault)
++                ++controlsChanged;
+             g_inUse.emplace_back(k[i].name, r[i].value);
+         }
++        summary += controlsChanged ? ", controls changed (" + std::to_string(controlsChanged) + ")" : ", controls default";
+         g_filePath = path;
+         std::fprintf(stderr, "[settings] %s: %s; %s\n", path.c_str(),
+                      path == "none" ? "settings file off (PS2X_SETTINGS=none)" : read ? "read" : "not found", summary.c_str());
+diff --git a/ps2xRuntime/src/lib/player_settings.h b/ps2xRuntime/src/lib/player_settings.h
+index 76a6d1d..e5fc2e9 100644
+--- a/ps2xRuntime/src/lib/player_settings.h
++++ b/ps2xRuntime/src/lib/player_settings.h
+@@ -17,7 +17,8 @@ namespace player_settings
+     enum class Kind
+     {
+         Choice, // one of a fixed list of words
+-        Range   // a whole number from min to max
++        Range,  // a whole number from min to max
++        Keys    // Beta 3: keyboard key names separated by spaces, or "none" (controls::validKeyList)
+     };
+ 
+     struct Key
+@@ -28,6 +29,7 @@ namespace player_settings
+         Kind kind;
+         std::vector<const char *> choices; // Kind::Choice
+         int min = 0, max = 0;              // Kind::Range
++        bool quiet = false;                // Beta 3 controls: only in the summary line when not the default
+     };
+ 
+     // Every key the game program understands. Order is the order of the summary line.
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index e3ba237..6261a84 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -1,5 +1,6 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
++#include "host/controls.h"
+ #include <cstring>
+ 
+ namespace
+@@ -39,27 +40,8 @@ namespace
+     uint8_t g_latchHold[16] = {};
+     constexpr uint8_t kLatchReads = 3u;
+ 
+-    uint16_t hostKeyToPadMask(int key)
+-    {
+-        switch (key)
+-        {
+-        case KEY_UP: case KEY_W: return PAD_UP;
+-        case KEY_DOWN: case KEY_S: return PAD_DOWN;
+-        case KEY_LEFT: case KEY_A: return PAD_LEFT;
+-        case KEY_RIGHT: case KEY_D: return PAD_RIGHT;
+-        case KEY_X: case KEY_SPACE: return PAD_CROSS;
+-        case KEY_C: case KEY_ESCAPE: return PAD_CIRCLE;
+-        case KEY_Z: case KEY_KP_0: return PAD_SQUARE;
+-        case KEY_V: case KEY_KP_1: return PAD_TRIANGLE;
+-        case KEY_Q: return PAD_L1;
+-        case KEY_E: return PAD_R1;
+-        case KEY_LEFT_SHIFT: return PAD_L2;
+-        case KEY_RIGHT_SHIFT: return PAD_R2;
+-        case KEY_ENTER: case KEY_KP_ENTER: return PAD_START;
+-        case KEY_TAB: return PAD_SELECT;
+-        default: return 0u;
+-        }
+-    }
++    // Beta 3 (A5): the keyboard layout comes from settings.txt (keys_<button>); the defaults are the keys used before.
++    uint16_t hostKeyToPadMask(int key) { return controls::padMaskForKey(key); }
+ }
+ 
+ // ---- Steam Deck controller, read directly (2026-12-20) ----------------------------------------------------------
+@@ -387,11 +369,8 @@ static uint16_t hostPadButtonsActiveLow(uint8_t *data, bool forGame)
+             deckpad::stick(axis(GAMEPAD_AXIS_LEFT_X), -axis(GAMEPAD_AXIS_LEFT_Y), data[6], data[7]);
+             deckpad::stick(axis(GAMEPAD_AXIS_RIGHT_X), -axis(GAMEPAD_AXIS_RIGHT_Y), data[4], data[5]);
+         }
+-        static constexpr int kKeys[] = {KEY_UP, KEY_W, KEY_DOWN, KEY_S, KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D, KEY_X, KEY_SPACE,
+-            KEY_C, KEY_ESCAPE, KEY_Z, KEY_KP_0, KEY_V, KEY_KP_1, KEY_Q, KEY_E, KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_ENTER,
+-            KEY_KP_ENTER, KEY_TAB};
+-        for (const int key : kKeys)
+-            if (deckpad::keyDown(key))
++        for (const int key : controls::allBoundKeys())
++            if (key > 0 && key < 512 && deckpad::keyDown(key))
+                 clearBit(hostKeyToPadMask(key));
+     }
+     else
+@@ -442,34 +421,9 @@ static uint16_t hostPadButtonsActiveLow(uint8_t *data, bool forGame)
+     }
+     else
+     {
+-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+-            clearBit(PAD_UP);
+-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
+-            clearBit(PAD_DOWN);
+-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
+-            clearBit(PAD_LEFT);
+-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
+-            clearBit(PAD_RIGHT);
+-        if (IsKeyDown(KEY_X) || IsKeyDown(KEY_SPACE))
+-            clearBit(PAD_CROSS);
+-        if (IsKeyDown(KEY_C) || IsKeyDown(KEY_ESCAPE))
+-            clearBit(PAD_CIRCLE);
+-        if (IsKeyDown(KEY_Z) || IsKeyDown(KEY_KP_0))
+-            clearBit(PAD_SQUARE);
+-        if (IsKeyDown(KEY_V) || IsKeyDown(KEY_KP_1))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsKeyDown(KEY_Q))
+-            clearBit(PAD_L1);
+-        if (IsKeyDown(KEY_E))
+-            clearBit(PAD_R1);
+-        if (IsKeyDown(KEY_LEFT_SHIFT))
+-            clearBit(PAD_L2);
+-        if (IsKeyDown(KEY_RIGHT_SHIFT))
+-            clearBit(PAD_R2);
+-        if (IsKeyDown(KEY_ENTER))
+-            clearBit(PAD_START);
+-        if (IsKeyDown(KEY_TAB))
+-            clearBit(PAD_SELECT);
++        for (const int key : controls::allBoundKeys())
++            if (IsKeyDown(key))
++                clearBit(hostKeyToPadMask(key));
+     }
+ 
+     return btns;
+@@ -535,6 +489,8 @@ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+ 
+     // Beta 2 quick menu: hold Select or press Select+Start opens it; a quick tap of Select still reaches the game.
+     btns = static_cast<uint16_t>(~quickmenu::filterGameButtons(static_cast<uint16_t>(~btns)));
++    // Beta 3 (A5): button swap from settings.txt, after the quick menu has seen the real buttons.
++    btns = static_cast<uint16_t>(~controls::remap(controls::activeTable(), static_cast<uint16_t>(~btns)));
+ 
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
+diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
+index bd00e67..aae6984 100644
+--- a/ps2xTest/CMakeLists.txt
++++ b/ps2xTest/CMakeLists.txt
+@@ -25,6 +25,7 @@ add_library(ps2_test_lib STATIC
+     src/r5900_decoder_tests.cpp
+     src/elf_analyzer_tests.cpp
+     src/pad_input_tests.cpp
++    src/controls_tests.cpp
+     src/ps2_runtime_io_tests.cpp
+     src/ps2_runtime_kernel_tests.cpp
+     src/ps2_pause_tests.cpp
+diff --git a/ps2xTest/src/controls_tests.cpp b/ps2xTest/src/controls_tests.cpp
+new file mode 100644
+index 0000000..6bd95ef
+--- /dev/null
++++ b/ps2xTest/src/controls_tests.cpp
+@@ -0,0 +1,99 @@
++// Beta 3 (A5): button remapping and keyboard layout.
++#include "MiniTest.h"
++#include "host/controls.h"
++#include "player_settings.h"
++#include "raylib.h"
++
++#include <map>
++#include <string>
++
++void register_controls_tests()
++{
++    MiniTest::Case("Beta3Controls", [](TestCase &tc)
++    {
++        tc.Run("no settings: every button gives itself", [](TestCase &t)
++        {
++            const auto id = controls::identity();
++            t.IsFalse(controls::anySwapped(id), "identity is not a swap");
++            for (const auto &b : controls::buttons())
++                t.Equals(static_cast<int>(controls::remap(id, b.mask)), static_cast<int>(b.mask), std::string("button ") + b.name);
++            t.Equals(static_cast<int>(controls::remap(id, 0x4000u | 0x0010u)), static_cast<int>(0x4000u | 0x0010u), "two at once");
++            t.Equals(static_cast<int>(controls::remap(id, 0u)), 0, "nothing pressed");
++        });
++
++        tc.Run("a swap moves buttons both ways; two buttons may give the same one", [](TestCase &t)
++        {
++            const std::map<std::string, std::string> file = {{"cross", "square"}, {"square", "cross"}, {"l2", "r1"}, {"bogus", "x"}};
++            const auto tab = controls::tableFrom([&](const char *n) { auto it = file.find(n); return it == file.end() ? std::string() : it->second; });
++            t.IsTrue(controls::anySwapped(tab), "swapped");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x4000u)), 0x8000, "Cross gives Square");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x8000u)), 0x4000, "Square gives Cross");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0100u)), 0x0800, "L2 gives R1");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0800u)), 0x0800, "R1 still gives R1");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0100u | 0x0800u)), 0x0800, "L2 and R1 together: R1 once");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0001u)), 0x0001, "Select untouched");
++            const auto bad = controls::tableFrom([](const char *) { return std::string("not-a-button"); });
++            t.IsFalse(controls::anySwapped(bad), "unknown names change nothing");
++        });
++
++        tc.Run("default keyboard layout is the Beta 1/2 one", [](TestCase &t)
++        {
++            // The keys and buttons hostKeyToPadMask() had before Beta 3.
++            const std::pair<int, int> old[] = {
++                {KEY_UP, 0x0010}, {KEY_W, 0x0010}, {KEY_DOWN, 0x0040}, {KEY_S, 0x0040}, {KEY_LEFT, 0x0080}, {KEY_A, 0x0080},
++                {KEY_RIGHT, 0x0020}, {KEY_D, 0x0020}, {KEY_X, 0x4000}, {KEY_SPACE, 0x4000}, {KEY_C, 0x2000},
++                {KEY_ESCAPE, 0x2000}, {KEY_Z, 0x8000}, {KEY_KP_0, 0x8000}, {KEY_V, 0x1000}, {KEY_KP_1, 0x1000},
++                {KEY_Q, 0x0400}, {KEY_E, 0x0800}, {KEY_LEFT_SHIFT, 0x0100}, {KEY_RIGHT_SHIFT, 0x0200}, {KEY_ENTER, 0x0008},
++                {KEY_KP_ENTER, 0x0008}, {KEY_TAB, 0x0001}};
++            for (const auto &[key, mask] : old)
++            {
++                std::vector<int> ks;
++                uint16_t m = 0;
++                for (const auto &b : controls::buttons())
++                    for (int c : controls::parseKeyList(b.defaultKeys))
++                        if (c == key)
++                            m |= b.mask;
++                t.Equals(static_cast<int>(m), mask, "key " + controls::keyName(key));
++            }
++            int bound = 0;
++            for (const auto &b : controls::buttons())
++                bound += static_cast<int>(controls::parseKeyList(b.defaultKeys).size());
++            t.Equals(bound, 23, "no extra keys by default");
++        });
++
++        tc.Run("key lists: names, none, limits", [](TestCase &t)
++        {
++            t.IsTrue(controls::validKeyList("x space"), "two keys");
++            t.IsTrue(controls::validKeyList("  J  "), "case and spaces");
++            t.IsTrue(controls::validKeyList("none"), "none");
++            t.IsTrue(controls::validKeyList("kp_enter left_control f12 grave"), "four keys");
++            t.IsFalse(controls::validKeyList("a b c d e"), "five keys is too many");
++            t.IsFalse(controls::validKeyList(""), "empty");
++            t.IsFalse(controls::validKeyList("x banana"), "unknown name");
++            t.IsFalse(controls::validKeyList("none x"), "none with keys");
++            t.Equals(static_cast<int>(controls::parseKeyList("J j k").size()), 2, "duplicates once");
++            t.Equals(controls::parseKeyList("J")[0], KEY_J, "J");
++            t.IsTrue(controls::parseKeyList("none").empty(), "none = no keys");
++            t.Equals(controls::keyName(KEY_KP_ENTER), std::string("kp_enter"), "name back");
++        });
++
++        tc.Run("settings.txt understands the controls keys", [](TestCase &t)
++        {
++            const auto p = player_settings::parse("button_cross = square\nkeys_cross = j\nkeys_l3 = none\nbutton_start = banana\nkeys_r3 = x y z w v\n", "settings.txt");
++            const auto &k = player_settings::keys();
++            std::map<std::string, std::string> got;
++            for (std::size_t i = 0; i < k.size(); ++i)
++                got[k[i].name] = p.fileValue[i];
++            t.Equals(got["button_cross"], std::string("square"), "button_cross");
++            t.Equals(got["keys_cross"], std::string("j"), "keys_cross");
++            t.Equals(got["keys_l3"], std::string("none"), "keys_l3");
++            t.Equals(got["button_start"], std::string(), "invalid button name ignored");
++            t.Equals(got["keys_r3"], std::string(), "too many keys ignored");
++            t.Equals(static_cast<int>(p.messages.size()), 2, "two messages");
++            int controlsKeys = 0;
++            for (const auto &key : k)
++                controlsKeys += key.quiet ? 1 : 0;
++            t.Equals(controlsKeys, 32, "16 buttons x (swap + keys)");
++        });
++    });
++}
+diff --git a/ps2xTest/src/main.cpp b/ps2xTest/src/main.cpp
+index 8290e32..eff29ff 100644
+--- a/ps2xTest/src/main.cpp
++++ b/ps2xTest/src/main.cpp
+@@ -21,6 +21,7 @@ void register_ps2_recompiler_tests();
+ void register_ps2_runtime_expansion_tests();
+ void register_ps2_float_semantics_tests();
+ void register_ps2_audio_stream_tests();
++void register_controls_tests();
+ void reset_ps2_test_function_table();
+ 
+ int main()
+@@ -46,6 +47,7 @@ int main()
+     register_ps2_runtime_expansion_tests();
+     register_ps2_float_semantics_tests();
+     register_ps2_audio_stream_tests();
++    register_controls_tests();
+     int res = MiniTest::Run();
+     std::cout.flush();
+     std::cerr.flush();

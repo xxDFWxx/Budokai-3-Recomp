@@ -252,6 +252,57 @@ static void test_game_files() {
     fs::remove_all(tmp, ec);
 }
 
+static void test_controls() {
+    // Beta 3 (A5): controls in settings.txt.
+    PictureSettings s;
+    CHECK(!controls_changed(s));
+    CHECK(render_picture_settings("", s).find("button_") == std::string::npos);  // defaults aren't written
+    CHECK(render_picture_settings("", s).find("keys_") == std::string::npos);
+    CHECK(control_buttons().size() == 16 && std::string(control_buttons()[4].name) == "cross");
+    CHECK(button_target(s, 4) == "cross" && keys_of(s, 4) == "x space");
+    step_button(s, 4, 1);   // Cross -> the next button in the list (Circle)
+    CHECK(button_target(s, 4) == "circle");
+    step_button(s, 4, -1);  // back to itself = the default again
+    CHECK(s.button_to[4].empty());
+    for (int i = 0; i < 3; ++i) step_button(s, 4, -1);  // backwards: Right, Left, Down
+    CHECK(button_target(s, 4) == "down");
+    step_button(s, 15, 1);  // R3 wraps to Up
+    CHECK(button_target(s, 15) == "up");
+    set_keys(s, 4, "J  j K");
+    CHECK(keys_of(s, 4) == "j k");
+    set_keys(s, 5, "C, Escape");  // same as the default once tidied: stays default
+    CHECK(s.keys[5].empty());
+    set_keys(s, 6, "banana");     // invalid: back to the default
+    CHECK(s.keys[6].empty() && keys_of(s, 6) == "z kp_0");
+    set_keys(s, 14, "none");      // L3 already has none: default
+    CHECK(s.keys[14].empty());
+    set_keys(s, 8, "none");
+    CHECK(keys_of(s, 8) == "none");
+    CHECK(controls_changed(s));
+    const std::string text = render_picture_settings("widescreen = 16:10\nupscale = 2\n# mine\nfoo = bar\n", s);
+    CHECK(text.find("button_cross = down") != std::string::npos);
+    CHECK(text.find("button_r3 = up") != std::string::npos);
+    CHECK(text.find("keys_cross = j k") != std::string::npos);
+    CHECK(text.find("keys_l1 = none") != std::string::npos);
+    CHECK(text.find("button_circle") == std::string::npos && text.find("keys_circle") == std::string::npos);
+    CHECK(text.find("foo = bar") != std::string::npos && text.find("# mine") != std::string::npos);
+    const PictureSettings back = parse_picture_settings(text);
+    CHECK(back.button_to == s.button_to && back.keys == s.keys);
+    // Invalid values in the file mean the default, as in the game.
+    const PictureSettings bad = parse_picture_settings("button_cross = banana\nkeys_cross = a b c d e\nBUTTON_SQUARE = Cross\n");
+    CHECK(bad.button_to[4].empty() && bad.keys[4].empty() && bad.button_to[6] == "cross");
+    // Changing a value back to the default keeps its line (as the Beta 2 keys do), with the default value.
+    reset_controls(s);
+    CHECK(!controls_changed(s));
+    const std::string again = render_picture_settings(text, s);
+    CHECK(again.find("button_cross = cross") != std::string::npos && again.find("keys_cross = x space") != std::string::npos);
+    // Key names and labels.
+    CHECK(key_code_of("a") == 65 && key_code_of("kp_enter") == 335 && key_code_of("nope") == 0);
+    CHECK(key_name_of(32) == "space" && key_name_of(9999).empty());
+    CHECK(key_label("x") == "X" && key_label("left_shift") == "Left shift" && key_label("kp_0") == "Keypad 0" && key_label("f12") == "F12");
+    CHECK(key_names().size() == 96);
+}
+
 static void test_notes_plain() {
     const std::string md =
         "## Beta 1.1\n\nA small update to Beta 1: a smoother opening movie.\n\n### What's new\n\n"
@@ -712,6 +763,7 @@ int main() {
     test_storage();
     test_uninstall_moved_build();
     test_game_files();
+    test_controls();
     test_notes_plain();
     test_mods();
     test_engine();

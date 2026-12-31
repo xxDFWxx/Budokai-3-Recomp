@@ -1,5 +1,6 @@
 // The two settings files: game/settings.txt (read by the game) and launcher.ini (the launcher's own choices).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -26,7 +27,26 @@ struct PictureSettings {
     // Beta 3: texture packs (on: use a pack if one is installed) and saving the game's textures for pack makers.
     bool texture_packs = true;
     bool texture_dump = false;
+    // Beta 3 (A5): "" = the default (the button gives itself; the Beta 1/2 keys).
+    std::array<std::string, 16> button_to{};
+    std::array<std::string, 16> keys{};
 };
+std::string button_target(const PictureSettings& s, int i);   // the name button i gives
+void step_button(PictureSettings& s, int i, int direction);    // cycles through the 16 buttons
+std::string keys_of(const PictureSettings& s, int i);         // the key list in use for button i
+void set_keys(PictureSettings& s, int i, const std::string& list);
+void reset_controls(PictureSettings& s);
+bool controls_changed(const PictureSettings& s);
+// Beta 3 (A5) controls, as the game reads them (runtime host/controls.cpp): button_<name> = which PS2 button this one gives,
+// keys_<name> = keyboard keys ("none", or up to 4 names separated by spaces). Index = control_buttons() order.
+struct ControlButton { const char* name; const char* label; const char* deck; const char* default_keys; };
+const std::vector<ControlButton>& control_buttons();
+const std::vector<std::pair<const char*, int>>& key_names();  // game key name -> raylib key code
+int key_code_of(const std::string& name);                     // 0 if unknown
+std::string key_name_of(int code);                            // "" if the game has no name for it
+std::string key_label(const std::string& name);               // "X", "Space", "Left shift", "Keypad 0"
+bool valid_key_list(const std::string& v);
+std::string normal_key_list(const std::string& v);            // lower case, single spaces, duplicates removed
 struct Choice { std::string value, label, detail; };
 const std::vector<Choice>& widescreen_choices();
 const std::vector<Choice>& upscale_choices();

@@ -210,13 +210,23 @@ void App::debug_screen(const std::string& name) {
     else if (name == "settings") go(Screen::Settings);
     else if (name == "options") go(Screen::GameOptions);
     else if (name == "options-end") go(Screen::GameOptions, 10);
+    else if (name == "controls") go(Screen::Controls);
+    else if (name == "controls-changed" || name == "controls-keys" || name == "controls-capture") {
+        b3::step_button(pic_, 4, 2);   // Cross gives Square
+        b3::step_button(pic_, 6, -2);  // Square gives Cross
+        b3::set_keys(pic_, 4, "j");
+        if (name == "controls-changed") go(Screen::Controls, 4);
+        else if (name == "controls-keys") go(Screen::Controls, 20);
+        else { go(Screen::Controls, 20); controls_capture_ = 4; }
+    }
+    else if (name == "settings-controls") go(Screen::Settings, settings_row("controls"));
     else if (name == "buildloc") go(Screen::BuildLocation);
     else if (name == "gamefiles") go(Screen::GameFiles);
     else if (name == "gamefiles-sd" || name == "settings-gamefiles" || name == "confirm-gamefiles") {
         cfg_.disc_location = "/run/media/deck/SD_1.5_TB";
         b3::set_disc_location(cfg_.disc_location);
         if (name == "gamefiles-sd") go(Screen::GameFiles, 1);
-        else if (name == "settings-gamefiles") go(Screen::Settings, 4);
+        else if (name == "settings-gamefiles") go(Screen::Settings, settings_row("gamefiles"));
         else go(Screen::Confirm, 2);
     }
     else if (name == "mods") go(Screen::Mods);
@@ -236,7 +246,7 @@ void App::debug_screen(const std::string& name) {
     else if (name == "installing") { cfg_.disc_path.clear(); start_install(false); }
     else if (name == "failed") { cfg_.disc_path = "fail"; start_install(false); }
     else if (name == "uninstall") {
-        go(Screen::Settings, 10);
+        go(Screen::Settings, settings_row("uninstall"));
         Dialog d;
         d.title = "Uninstall?";
         d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -282,6 +292,7 @@ void App::frame() {
         case Screen::Start: draw_start(); break;
         case Screen::Settings: draw_settings(); break;
         case Screen::GameOptions: draw_game_options(); break;
+        case Screen::Controls: draw_controls(); break;
         case Screen::BuildLocation: draw_build_location(); break;
         case Screen::GameFiles: draw_game_files(); break;
         case Screen::Mods: draw_mods(); break;
@@ -815,6 +826,79 @@ void App::draw_start() {
     ui_.prompts({{"A", "Select"}});
 }
 
+// Beta 3 (A5): button swap (every controller and the keyboard) and keyboard keys. Saved to settings.txt straight away; the
+// game reads it when it starts.
+void App::draw_controls() {
+    const auto& cb = b3::control_buttons();
+    const int n = static_cast<int>(cb.size());
+    auto save = [this] { if (fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_); };
+    auto keys_label = [](const std::string& list) {
+        if (list == "none") return std::string("None");
+        std::string out, word;
+        for (char c : list + " ") {
+            if (c == ' ') { if (!word.empty()) out += (out.empty() ? "" : ", ") + b3::key_label(word); word.clear(); }
+            else word += c;
+        }
+        return out;
+    };
+    if (controls_capture_ >= 0) {
+        // Choosing a key: the next key pressed becomes this button's only key. Backspace = no key. B on a controller,
+        // or a click, cancels.
+        const auto& b = cb[controls_capture_];
+        ui_.header("Controls", "");
+        ui_.text_wrapped("Press the key for " + std::string(b.label) + ".\n\nBackspace: no key for " + b.label +
+                             ".\nB on the controller, or a click: cancel.",
+                         kMenuX, 200, kMenuW, 34, col::text);
+        int key = 0, got = 0;
+        while ((key = GetKeyPressed()) != 0) if (got == 0) got = key;
+        if (got == KEY_BACKSPACE) {
+            b3::set_keys(pic_, controls_capture_, "none");
+            save();
+            controls_capture_ = -1;
+        } else if (got != 0 && !b3::key_name_of(got).empty()) {
+            b3::set_keys(pic_, controls_capture_, b3::key_name_of(got));
+            save();
+            controls_capture_ = -1;
+        } else if (got == 0 && (ui_.in().back || ui_.in().click)) {
+            controls_capture_ = -1;
+        }
+        if (controls_capture_ < 0) ui_.consume();
+        ui_.prompts({{"B", "Cancel"}});
+        return;
+    }
+    ui_.header("Controls", "Button swaps work on every controller and the keyboard. Holding Select still opens the in-game menu");
+    std::vector<Ui::Item> items;
+    for (int i = 0; i < n; ++i) {
+        const std::string to = b3::button_target(pic_, i);
+        std::string to_label = to;
+        for (const auto& x : cb) if (to == x.name) to_label = x.label;
+        items.push_back({std::string(cb[i].label) + " button", to == cb[i].name ? to_label : "Gives " + to_label, true, true,
+                         std::string("Steam Deck: ") + cb[i].deck});
+    }
+    for (int i = 0; i < n; ++i)
+        items.push_back({std::string(cb[i].label) + " on the keyboard", keys_label(b3::keys_of(pic_, i)), false, true,
+                         "Press A, then the key"});
+    items.push_back({"Reset controls", "", false, b3::controls_changed(pic_), "Every button gives itself, and the standard keys"});
+    items.push_back({"Back"});
+    auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 62);
+    auto back = [this] { go(Screen::Settings, settings_row("controls")); };
+    if ((a == Ui::Act::Left || a == Ui::Act::Right) && sel_ < n) {
+        b3::step_button(pic_, sel_, a == Ui::Act::Right ? 1 : -1);
+        save();
+    } else if (a == Ui::Act::Activate) {
+        if (sel_ >= n && sel_ < 2 * n) {
+            controls_capture_ = sel_ - n;
+            while (GetKeyPressed() != 0) {}  // the key that chose this row must not become its key
+            ui_.consume();
+        } else if (sel_ == 2 * n && b3::controls_changed(pic_)) {
+            b3::reset_controls(pic_);
+            save();
+        } else if (sel_ == 2 * n + 1) back();
+    } else if (ui_.in().back) back();
+    if (sel_ < n) ui_.prompts({{"B", "Back"}});  // the row's arrows show left/right changes it
+    else ui_.prompts({{"A", "Select"}, {"B", "Back"}});
+}
+
 std::string App::disc_location_label() const {
     if (cfg_.disc_location.empty()) return "Internal storage";
     for (const auto& o : b3::storage_options_here())
@@ -835,7 +919,7 @@ void App::draw_game_files() {
         items.push_back({o.label + (current ? "  (current)" : ""), b3::human_size(o.free_bytes) + " free", false, o.usable, o.note});
     }
     items.push_back({"Back"});
-    auto back = [this] { go(game_files_back_, game_files_back_ == Screen::Settings ? 4 : 2); };
+    auto back = [this] { go(game_files_back_, game_files_back_ == Screen::Settings ? settings_row("gamefiles") : 2); };
     auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 70);
     if (a == Ui::Act::Activate) {
         if (sel_ >= static_cast<int>(opts.size())) { back(); return; }
@@ -888,7 +972,7 @@ void App::draw_build_location() {
         items.push_back({o.label + (current ? "  (current)" : ""), b3::human_size(o.free_bytes) + " free", false, o.usable, o.note});
     }
     items.push_back({"Back"});
-    auto back = [this] { go(build_location_back_, build_location_back_ == Screen::Settings ? 3 : 1); };
+    auto back = [this] { go(build_location_back_, build_location_back_ == Screen::Settings ? settings_row("buildloc") : 1); };
     auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 70);
     if (a == Ui::Act::Activate) {
         if (sel_ >= static_cast<int>(opts.size())) { back(); return; }
@@ -994,7 +1078,7 @@ void App::draw_mods() {
         open_dir(b3::textures_dir() / "SLUS-20998");
     } else if ((a == Ui::Act::Activate && sel_ == first_other + 4) || ui_.in().back) {
         frames = 0;
-        go(Screen::Settings, 5);
+        go(Screen::Settings, settings_row("mods"));
         return;
     }
     if (sel_ < n && mods[sel_].enabled && sel_ > 0) ui_.prompts({{"A", "On / Off"}, {"X", "Load earlier"}, {"B", "Back"}});
@@ -1016,10 +1100,24 @@ void App::draw_game_options() {
         changed = true;
     } else if (a == Ui::Act::Activate) {
         if (sel_ == n && b3::colour_changed(pic_)) { b3::reset_colour(pic_); changed = true; }
-        else if (sel_ == n + 1) go(Screen::Settings, 2);
-    } else if (ui_.in().back) go(Screen::Settings, 2);
+        else if (sel_ == n + 1) go(Screen::Settings, settings_row("options"));
+    } else if (ui_.in().back) go(Screen::Settings, settings_row("options"));
     if (changed && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
     ui_.prompts({{"A", "Change"}, {"B", "Back"}});
+}
+
+// Settings rows by name, so adding a row never means renumbering every screen that returns here.
+namespace {
+const std::vector<std::string>& settings_rows() {
+    static const std::vector<std::string> r = {"shape", "resolution", "options", "controls", "buildloc", "gamefiles", "mods",
+                                               "always", "updates", "debug", "rebuild", "uninstall", "back"};
+    return r;
+}
+}  // namespace
+int App::settings_row(const std::string& id) const {
+    const auto& r = settings_rows();
+    for (size_t i = 0; i < r.size(); ++i) if (r[i] == id) return static_cast<int>(i);
+    return 0;
 }
 
 void App::draw_settings() {
@@ -1027,43 +1125,47 @@ void App::draw_settings() {
     const auto& ws = b3::widescreen_choices();
     const auto& up = b3::upscale_choices();
     int wi = index_of(ws, pic_.widescreen), ui = std::clamp(pic_.upscale - 1, 0, 2);
-    std::vector<Ui::Item> items = {
-        {"Picture shape", ws[wi].label, true, true, ws[wi].detail},
-        {"Resolution", up[ui].label, true, true, up[ui].detail},
-        {"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, sound and vibration"},
-        {"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"},
-        {"Game files", disc_location_label(), false, true, "Where the game's disc files go (about 2.4 GB). Your saves and settings stay on internal storage"},
-        {"Mods and texture packs", "", false, true, "Turn mods on and off, and texture pack settings"},
-        {"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"},
-        {"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"},
-        {"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"},
-        {"Rebuild the game", "", false, true, "Runs the build again; your saves are backed up first"},
-        {"Uninstall...", "", false, true, "Removes the built game; you choose whether to keep saves"},
-        {"Back"},
-    };
+    std::vector<Ui::Item> items;
+    for (const auto& id : settings_rows()) {
+        if (id == "shape") items.push_back({"Picture shape", ws[wi].label, true, true, ws[wi].detail});
+        else if (id == "resolution") items.push_back({"Resolution", up[ui].label, true, true, up[ui].detail});
+        else if (id == "options") items.push_back({"Graphics and sound", "", false, true, "Sharpening, smoothing, colour, sound and vibration"});
+        else if (id == "controls") items.push_back({"Controls", b3::controls_changed(pic_) ? "Changed" : "Standard", false, true, "Swap buttons, and choose keyboard keys"});
+        else if (id == "buildloc") items.push_back({"Build files", build_location_label(), false, true, "Where the build files go (about 8 GB). The game and saves stay on internal storage"});
+        else if (id == "gamefiles") items.push_back({"Game files", disc_location_label(), false, true, "Where the game's disc files go (about 2.4 GB). Your saves and settings stay on internal storage"});
+        else if (id == "mods") items.push_back({"Mods and texture packs", "", false, true, "Turn mods on and off, and texture pack settings"});
+        else if (id == "always") items.push_back({"Always show this screen", on_off(cfg_.always_show_screen), true, true, "Off: starting goes straight into the game"});
+        else if (id == "updates") items.push_back({"Check for updates", on_off(cfg_.check_updates), true, true, "Only asks GitHub for the newest version; never downloads by itself"});
+        else if (id == "debug") items.push_back({"Bug report mode", on_off(cfg_.debug_mode), true, true, "Extra detail in the game's log (a little slower)"});
+        else if (id == "rebuild") items.push_back({"Rebuild the game", "", false, true, "Runs the build again; your saves are backed up first"});
+        else if (id == "uninstall") items.push_back({"Uninstall...", "", false, true, "Removes the built game; you choose whether to keep saves"});
+        else items.push_back({"Back"});
+    }
     auto a = ui_.menu(items, &sel_, kMenuX, 150, kMenuW, kH - 222, 70);
+    const std::string id = settings_rows()[std::clamp(sel_, 0, static_cast<int>(settings_rows().size()) - 1)];
     if (a == Ui::Act::Left || a == Ui::Act::Right) {
         const int d = a == Ui::Act::Right ? 1 : -1;
-        if (sel_ == 0) pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
-        else if (sel_ == 1) pic_.upscale = (ui + d + 3) % 3 + 1;
-        else if (sel_ == 6) cfg_.always_show_screen = !cfg_.always_show_screen;
-        else if (sel_ == 7) cfg_.check_updates = !cfg_.check_updates;
-        else if (sel_ == 8) cfg_.debug_mode = !cfg_.debug_mode;
-        if (sel_ <= 1 && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
-        if (sel_ >= 6 && sel_ <= 8) save_cfg();
+        if (id == "shape") pic_.widescreen = ws[(wi + d + ws.size()) % ws.size()].value;
+        else if (id == "resolution") pic_.upscale = (ui + d + 3) % 3 + 1;
+        else if (id == "always") cfg_.always_show_screen = !cfg_.always_show_screen;
+        else if (id == "updates") cfg_.check_updates = !cfg_.check_updates;
+        else if (id == "debug") cfg_.debug_mode = !cfg_.debug_mode;
+        if ((id == "shape" || id == "resolution") && fs::exists(b3::game_dir())) b3::save_picture_settings(b3::game_dir() / "settings.txt", pic_);
+        if (id == "always" || id == "updates" || id == "debug") save_cfg();
     } else if (a == Ui::Act::Activate) {
-        if (sel_ == 2) go(Screen::GameOptions);
-        else if (sel_ == 3) { build_location_back_ = Screen::Settings; go(Screen::BuildLocation); }
-        else if (sel_ == 4) { game_files_back_ = Screen::Settings; go(Screen::GameFiles); }
-        else if (sel_ == 5) go(Screen::Mods);
-        else if (sel_ == 9) {
+        if (id == "options") go(Screen::GameOptions);
+        else if (id == "controls") go(Screen::Controls);
+        else if (id == "buildloc") { build_location_back_ = Screen::Settings; go(Screen::BuildLocation); }
+        else if (id == "gamefiles") { game_files_back_ = Screen::Settings; go(Screen::GameFiles); }
+        else if (id == "mods") go(Screen::Mods);
+        else if (id == "rebuild") {
             Dialog d;
             d.title = "Rebuild the game?";
             d.body = "This runs the build again (60 to 90 minutes if everything has to be compiled). Your saves are backed up first.";
             d.buttons = {"Rebuild", "Cancel"};
             d.on_choice = [this](int i) { if (i == 0) start_install(false); };
             dialog(std::move(d));
-        } else if (sel_ == 10) {
+        } else if (id == "uninstall") {
             Dialog d;
             d.title = "Uninstall?";
             d.body = "This removes the built game, its logs and the build files. Your disc image is never touched.";
@@ -1084,7 +1186,7 @@ void App::draw_settings() {
                 dialog(std::move(c));
             };
             dialog(std::move(d));
-        } else if (sel_ == 11) go(Screen::Start, 1);
+        } else if (id == "back") go(Screen::Start, 1);
     } else if (ui_.in().back) go(Screen::Start, 1);
     ui_.prompts({{"A", "Change"}, {"B", "Back"}});
 }
