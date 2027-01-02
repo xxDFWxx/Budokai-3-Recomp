@@ -1,5 +1,7 @@
 # Beta 3 prep: texture packs (chat, 29 Dec)
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 `0001-texture-packs.diff`, for this repo's `gs_pcsx2`. Apply after `beta2/quickmenu/0003-gs-bridge-live-graphics.diff`
 (checked: both apply to a clean checkout of beta2-prep at 062a10a, and the result builds).
 

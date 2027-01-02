@@ -207,21 +207,7 @@ void GSDumpBase::ReadFIFO(u32) {}
 void GSDumpBase::Transfer(int, const u8*, size_t) {}
 bool GSDumpBase::VSync(int, bool, const GSPrivRegSet*) { return false; }
 
-void GSTextureReplacements::Initialize() {}
-void GSTextureReplacements::GameChanged() {}
-void GSTextureReplacements::ReloadReplacementMap() {}
-void GSTextureReplacements::UpdateConfig(Pcsx2Config::GSOptions&) {}
-void GSTextureReplacements::Shutdown() {}
-bool GSTextureReplacements::HasAnyReplacementTextures() { return false; }
-bool GSTextureReplacements::HasReplacementTextureWithOtherPalette(const GSTextureCache::HashCacheKey&) { return false; }
-GSTexture* GSTextureReplacements::LookupReplacementTexture(const GSTextureCache::HashCacheKey&, bool, bool* pending, std::pair<u8, u8>*)
-{
-	if (pending)
-		*pending = false;
-	return nullptr;
-}
-void GSTextureReplacements::ProcessAsyncLoadedTextures() {}
-void GSTextureReplacements::DumpTexture(const GSTextureCache::HashCacheKey&, const GIFRegTEX0&, const GIFRegTEXA&, GSTextureCache::SourceRegion, GSLocalMemory&, u32) {}
+// GSTextureReplacements: the real PCSX2 code is built since Beta 3 (texture packs); zip packs aren't (shim/include/zip.h).
 
 // ---- settings of other PCSX2 parts that Pcsx2Config.cpp loads/saves ----
 const char* AudioStream::GetBackendName(AudioBackend) { return "Null"; }

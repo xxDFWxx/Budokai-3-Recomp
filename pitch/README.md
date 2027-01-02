@@ -1,5 +1,7 @@
 # Beta 3: music that keeps its pitch (A2)
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 After a slow moment (a frame dip, a load) the sound catches up by playing up to 5% faster for a while. Until now
 that speed change also raised the pitch (about 5%, close to a semitone at full catch-up). With the new option,
 catching up goes through SoundTouch's time-stretch instead, as PCSX2's "TimeStretch" audio sync does, so the

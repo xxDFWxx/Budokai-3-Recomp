@@ -1,5 +1,7 @@
 # Beta 3 fixes
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 ## 0001: a stop request could fail to wake a paused game (runtime)
 
 Found 31 Dec while running the tests: the Beta 2 pause test "busy guest code stops at a checkpoint and resumes" hung

@@ -1,5 +1,7 @@
 # Beta 3: button remapping (A5)
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 Two parts, both stored in the game's `settings.txt` (and changeable with launch options, like the other settings):
 
 - **Button swap**, for every input: the Steam Deck's own controller, Steam's or another gamepad, and the keyboard.

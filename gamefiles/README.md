@@ -1,5 +1,7 @@
 # Beta 3: game files on the SD card (A4)
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 Lets players keep the game's disc files (about 2.4 GB) on an SD card or another Linux-formatted drive. The saves
 (`game/disc/mc0`, `mc1`), the settings and the built game always stay on internal storage.
 

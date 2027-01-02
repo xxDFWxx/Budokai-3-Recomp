@@ -1,5 +1,7 @@
 # Beta 3 prep: the slow-frame ("dip") recorder (chat, 29 Dec)
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 `0001-dip-recorder.diff`, for the runtime. Apply after the rest of the chain, in this order on a clean PS2Recomp
 a25c97a: `patches/all-runtime-changes.diff`, `beta2/rumble/0001`, `beta2/quickmenu/0001`, `beta2/quickmenu/0002`,
 `modloader/0001-mod-loader-runtime.diff`, `texturepacks/0002-runtime-settings-keys.diff`, then this. Checked: all seven

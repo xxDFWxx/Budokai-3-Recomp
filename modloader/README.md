@@ -1,5 +1,7 @@
 # Mod loader core (prep for after Beta 2)
 
+> **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
+
 Written in chat on 2026-12-25. Not used by the game yet. Learned from the idea behind Burst Limit Recompiled's virtual
 archive; no code copied (that repo has no licence). Tested only with made-up archives; no game data anywhere here.
 

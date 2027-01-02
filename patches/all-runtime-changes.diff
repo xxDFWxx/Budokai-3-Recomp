@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..fb7779b 100644
+index 1d95b1f..e688a6d 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -12,6 +12,8 @@ option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
@@ -11,7 +11,7 @@ index 1d95b1f..fb7779b 100644
  option(PS2X_ENABLE_IOP_RPC_TRACE "Log unhandled IOP/SIF RPC trace suggestions" ON)
  option(PS2X_STRICT_RETURN_DIAGNOSTICS "Route generated JR $ra returns through runtime branch diagnostics" OFF)
  option(PS2X_SHOW_WINDOWS_CONSOLE "Show a console window for ps2EntryRunner on Windows release builds" ON)
-@@ -381,9 +383,16 @@ add_library(ps2_runtime STATIC
+@@ -381,9 +383,20 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_audio.cpp
      src/lib/ps2_audio_vag.cpp
      src/lib/ps2_audio_stream.cpp
@@ -19,8 +19,12 @@ index 1d95b1f..fb7779b 100644
 +    src/lib/host/rumble.cpp
 +    src/lib/host/host_rumble.cpp
 +    src/lib/host/quickmenu_combo.cpp
++    src/lib/host/controls.cpp
 +    src/lib/host/quickmenu_panel.cpp
 +    src/lib/host/quickmenu_ui.cpp
++    src/lib/host/afs_overlay.cpp
++    src/lib/host/mod_loader.cpp
++    src/lib/host/dip_recorder.cpp
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -28,7 +32,7 @@ index 1d95b1f..fb7779b 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
-@@ -393,10 +402,17 @@ add_library(ps2_runtime STATIC
+@@ -393,10 +406,17 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_runtime.cpp
      src/lib/ps2_vif1_interpreter.cpp
      src/lib/vu/ps2_vu1_core.cpp
@@ -46,7 +50,7 @@ index 1d95b1f..fb7779b 100644
  
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
-@@ -407,8 +423,10 @@ endif()
+@@ -407,8 +427,10 @@ endif()
  if(PS2X_ENABLE_AGRESSIVE_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          AGRESSIVE_LOGS=1
@@ -58,7 +62,7 @@ index 1d95b1f..fb7779b 100644
  endif()
  
  if(PS2X_ENABLE_IOP_RPC_TRACE)
-@@ -431,6 +449,19 @@ target_compile_definitions(ps2_runtime PRIVATE
+@@ -431,6 +453,31 @@ target_compile_definitions(ps2_runtime PRIVATE
      PS2X_HAS_FFMPEG=$<BOOL:${PS2X_ENABLE_FFMPEG}>
  )
  
@@ -74,11 +78,23 @@ index 1d95b1f..fb7779b 100644
 +    target_link_libraries(ps2_runtime PRIVATE pcsx2gs)
 +    target_compile_definitions(ps2_runtime PRIVATE PS2X_HAVE_PCSX2_GS=1)
 +endif()
++# Beta 3 (A2): SoundTouch (LGPL-2.1), from the same PCSX2 checkout, for "keep the music's pitch" (keep_pitch = on).
++set(PS2X_SOUNDTOUCH_DIR "" CACHE PATH "SoundTouch source folder (PCSX2's 3rdparty/soundtouch); empty = from PS2X_PCSX2_SRC if it has it")
++if(NOT PS2X_SOUNDTOUCH_DIR AND PS2X_PCSX2_SRC AND EXISTS "${PS2X_PCSX2_SRC}/3rdparty/soundtouch/CMakeLists.txt")
++    set(PS2X_SOUNDTOUCH_DIR "${PS2X_PCSX2_SRC}/3rdparty/soundtouch")
++endif()
++if(PS2X_SOUNDTOUCH_DIR)
++    if(NOT TARGET pcsx2-soundtouch)
++        add_subdirectory("${PS2X_SOUNDTOUCH_DIR}" "${CMAKE_BINARY_DIR}/soundtouch")
++    endif()
++    target_link_libraries(ps2_runtime PRIVATE pcsx2-soundtouch)
++    target_compile_definitions(ps2_runtime PRIVATE PS2X_HAVE_SOUNDTOUCH=1)
++endif()
 +
  file(GLOB_RECURSE KERNEL_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel/*.cpp"
  )
-@@ -439,6 +470,12 @@ target_sources(ps2_runtime PRIVATE
+@@ -439,6 +486,12 @@ target_sources(ps2_runtime PRIVATE
      ${KERNEL_SRC_FILES}
  )
  
@@ -91,7 +107,7 @@ index 1d95b1f..fb7779b 100644
  file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/*.cpp"
  )
-@@ -446,6 +483,28 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
+@@ -446,6 +499,28 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
  set(RUNNER_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/main.cpp")
  set(ROOT_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
  
@@ -323,10 +339,11 @@ index 67c8184..79f3d56 100644
      enum class Unit : uint8_t
      {
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..f82307e 100644
+index bb22474..1773ffe 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -1,14 +1,262 @@
+@@ -1,14 +1,263 @@
++#include "../host/dip_recorder.h"
  #include "runtime/ee_scheduler.h"
 +#include "../player_settings.h"
 +#include <string>
@@ -589,7 +606,7 @@ index bb22474..f82307e 100644
  
  namespace
  {
-@@ -32,7 +280,6 @@ namespace
+@@ -32,7 +281,6 @@ namespace
      constexpr uint32_t WEF_OR = 0x01u;
      constexpr uint32_t WEF_CLEAR = 0x10u;
      constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
@@ -597,7 +614,7 @@ index bb22474..f82307e 100644
      constexpr auto kVBlankDuration = std::chrono::microseconds(500);
      constexpr uint64_t kAlarmTickMicroseconds = 64u;
      constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
-@@ -51,7 +298,21 @@ namespace
+@@ -51,7 +299,21 @@ namespace
          return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
      }
  
@@ -620,7 +637,7 @@ index bb22474..f82307e 100644
      constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
      constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
  
-@@ -162,6 +423,7 @@ void EeScheduler::run()
+@@ -162,6 +424,7 @@ void EeScheduler::run()
      while (!m_stopRequested.load(std::memory_order_acquire))
      {
          processPendingEvents();
@@ -628,7 +645,7 @@ index bb22474..f82307e 100644
          if (m_stopRequested.load(std::memory_order_acquire))
          {
              break;
-@@ -187,6 +449,8 @@ void EeScheduler::run()
+@@ -187,6 +450,8 @@ void EeScheduler::run()
                  GuestThread *owner = &acquireInvocationThread();
                  GuestInvocation invocation = std::move(m_pendingInvocations.front());
                  m_pendingInvocations.pop_front();
@@ -637,7 +654,7 @@ index bb22474..f82307e 100644
                  owner->status = EeThreadStatus::Running;
                  m_currentThreadId = owner->id;
                  renewTimeSlice();
-@@ -236,6 +500,7 @@ void EeScheduler::run()
+@@ -236,6 +501,7 @@ void EeScheduler::run()
              {
                  GuestInvocation completed = std::move(running->invocations.back());
                  running->invocations.pop_back();
@@ -645,7 +662,7 @@ index bb22474..f82307e 100644
                  if (completed.onComplete)
                  {
                      try
-@@ -261,10 +526,26 @@ void EeScheduler::run()
+@@ -261,10 +527,26 @@ void EeScheduler::run()
              continue;
          }
  
@@ -673,7 +690,7 @@ index bb22474..f82307e 100644
              if (getRegU32(&invocation.context, 29) == 0u)
              {
                  SET_GPR_U32(&invocation.context, 29, invocationStackTop());
-@@ -293,9 +574,12 @@ void EeScheduler::run()
+@@ -293,9 +575,12 @@ void EeScheduler::run()
              continue;
          }
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
@@ -686,7 +703,7 @@ index bb22474..f82307e 100644
              continue;
          }
  
-@@ -320,9 +604,19 @@ void EeScheduler::run()
+@@ -320,9 +605,19 @@ void EeScheduler::run()
              throw;
          }
  
@@ -706,10 +723,23 @@ index bb22474..f82307e 100644
              GuestThread *preempted = currentThread();
              assert(preempted != nullptr);
              enqueueReady(*preempted, !m_timeSliceExpired);
-@@ -345,6 +639,44 @@ void EeScheduler::requestStop()
-     m_eventCv.notify_all();
- }
+@@ -340,11 +635,55 @@ void EeScheduler::run()
  
+ void EeScheduler::requestStop()
+ {
+-    m_stopRequested.store(true, std::memory_order_release);
+-    m_checkpointPending.store(true, std::memory_order_release);
++    {
++        // Beta 3 fix: set the flag under the lock the waits use (as requestPause does). Without it, a stop that lands
++        // between a waiter checking the flag and going to sleep wakes nobody, and run() never returns (seen as a hang in
++        // the "quit while paused" test, 26 of 60 runs). Nothing calls this while holding m_eventMutex.
++        std::lock_guard lock(m_eventMutex);
++        m_stopRequested.store(true, std::memory_order_release);
++        m_checkpointPending.store(true, std::memory_order_release);
++    }
++    m_eventCv.notify_all();
++}
++
 +void EeScheduler::requestPause(bool pause)
 +{
 +    {
@@ -717,9 +747,9 @@ index bb22474..f82307e 100644
 +        m_pauseRequested.store(pause, std::memory_order_release);
 +        m_checkpointPending.store(true, std::memory_order_release);
 +    }
-+    m_eventCv.notify_all();
-+}
-+
+     m_eventCv.notify_all();
+ }
+ 
 +// Executor only, at the top of run()'s loop: no guest code is mid-dispatch here, so holding is safe.
 +void EeScheduler::waitWhilePaused()
 +{
@@ -751,7 +781,7 @@ index bb22474..f82307e 100644
  void EeScheduler::postEvent(EeEvent event)
  {
      if (event.type == EeEventType::Stop)
-@@ -375,6 +707,14 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -375,6 +714,14 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
          return true;
      }
  
@@ -766,7 +796,7 @@ index bb22474..f82307e 100644
      const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
      if (nextEventCycle != 0u && m_eeCycle >= nextEventCycle)
      {
-@@ -388,6 +728,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -388,6 +735,12 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
      }
  
      const GuestThread *running = currentThread();
@@ -779,7 +809,7 @@ index bb22474..f82307e 100644
      if (running != nullptr && hasReadyAtOrAbovePriority(running->currentPriority))
      {
          m_rescheduleRequested = true;
-@@ -451,7 +797,9 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -451,7 +804,9 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -790,7 +820,7 @@ index bb22474..f82307e 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -730,7 +1078,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -730,7 +1085,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -799,7 +829,7 @@ index bb22474..f82307e 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -1269,6 +1617,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1269,6 +1624,11 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
      if (cause < 32u)
      {
          uint32_t &mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
@@ -811,7 +841,7 @@ index bb22474..f82307e 100644
          if (enabled)
          {
              mask |= 1u << cause;
-@@ -1277,6 +1630,16 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1277,6 +1637,16 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
          {
              mask &= ~(1u << cause);
          }
@@ -828,7 +858,7 @@ index bb22474..f82307e 100644
      }
      return KE_OK;
  }
-@@ -1287,6 +1650,20 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1287,6 +1657,20 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
      const uint32_t mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
      if (cause < 32u && (mask & (1u << cause)) == 0u)
      {
@@ -849,7 +879,7 @@ index bb22474..f82307e 100644
          return;
      }
      const auto &handlers = dmac ? m_dmacHandlers : m_intcHandlers;
-@@ -1313,7 +1690,17 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
+@@ -1313,7 +1697,17 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
          SET_GPR_U32(&invocation.context, 29, 0u);
          SET_GPR_U32(&invocation.context, 31, 0u);
          queueInvocation(std::move(invocation));
@@ -867,7 +897,7 @@ index bb22474..f82307e 100644
  }
  
  void EeScheduler::setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress)
-@@ -1357,9 +1744,175 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
+@@ -1357,9 +1751,175 @@ uint32_t EeScheduler::setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_
          std::move(completion)});
  }
  
@@ -1043,7 +1073,7 @@ index bb22474..f82307e 100644
      std::vector<int> completed;
      for (const auto &[id, candidate] : m_threads)
      {
-@@ -1763,6 +2316,9 @@ void EeScheduler::applyPendingPreemption()
+@@ -1763,6 +2323,9 @@ void EeScheduler::applyPendingPreemption()
          m_timeSliceExpired = false;
          return;
      }
@@ -1053,7 +1083,7 @@ index bb22474..f82307e 100644
      GuestThread *self = currentThread();
      assert(self != nullptr);
      enqueueReady(*self, !m_timeSliceExpired);
-@@ -1784,21 +2340,42 @@ void EeScheduler::processPendingEvents()
+@@ -1784,21 +2347,42 @@ void EeScheduler::processPendingEvents()
              dispatchIrq(false, 9u + timer);
          }
      }
@@ -1071,15 +1101,15 @@ index bb22474..f82307e 100644
 +                                          m_pauseRequested.load(std::memory_order_acquire),
 +                                      std::memory_order_release);
 +        }
-     }
--    for (const EeEvent &event : pending)
++    }
 +    if (!haveEvents)
-     {
--        processEvent(event);
++    {
 +        applyPendingPreemption();
 +        return;
-+    }
-+    {
+     }
+-    for (const EeEvent &event : pending)
+     {
+-        processEvent(event);
 +        std::deque<EeEvent> pending;
 +        {
 +            std::lock_guard lock(m_eventMutex);
@@ -1101,7 +1131,7 @@ index bb22474..f82307e 100644
          m_checkpointPending.store(pendingWork, std::memory_order_release);
      }
      applyPendingPreemption();
-@@ -1806,6 +2383,11 @@ void EeScheduler::processPendingEvents()
+@@ -1806,6 +2390,11 @@ void EeScheduler::processPendingEvents()
  
  void EeScheduler::processDueDeadlines()
  {
@@ -1113,8 +1143,11 @@ index bb22474..f82307e 100644
      for (;;)
      {
          std::vector<ScheduledEvent> due;
-@@ -1833,8 +2415,10 @@ void EeScheduler::processDueDeadlines()
+@@ -1831,10 +2420,13 @@ void EeScheduler::processDueDeadlines()
+ 
+             if (now < pacingDeadline)
              {
++                const dips::Scope idle(dips::EeIdle); // Beta 3 dip recorder
                  m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                       { return !m_events.empty() ||
 -                                              m_stopRequested.load(std::memory_order_acquire); });
@@ -1126,7 +1159,7 @@ index bb22474..f82307e 100644
                  {
                      updateNextDeadline();
                      return;
-@@ -1904,7 +2488,43 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1904,7 +2496,43 @@ void EeScheduler::processEvent(const EeEvent &event)
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -1170,7 +1203,7 @@ index bb22474..f82307e 100644
          m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
          if ((m_vsyncTick & 1u) != 0u)
          {
-@@ -1914,6 +2534,7 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1914,6 +2542,7 @@ void EeScheduler::processEvent(const EeEvent &event)
          {
              m_runtime.memory().gs().csr.fetch_and(~0x2000ull, std::memory_order_acq_rel);
          }
@@ -1178,7 +1211,7 @@ index bb22474..f82307e 100644
          writeGuestU32(m_vsyncFlagAddress, 1u);
          if (m_vsyncTickAddress != 0u)
          {
-@@ -2033,8 +2654,62 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
+@@ -2033,8 +2662,62 @@ void EeScheduler::writeGuestU32(uint32_t address, uint32_t value)
  
  void EeScheduler::waitForEvent()
  {
@@ -1242,9 +1275,11 @@ index bb22474..f82307e 100644
      {
          return;
      }
-@@ -2043,7 +2718,8 @@ void EeScheduler::waitForEvent()
+@@ -2042,8 +2725,10 @@ void EeScheduler::waitForEvent()
+     const bool hasTimerDeadline = timerCycles != std::numeric_limits<uint64_t>::max();
      if (m_deadlines.empty() && !hasTimerDeadline)
      {
++        const dips::Scope idle(dips::EeIdle); // Beta 3 dip recorder
          m_eventCv.wait(lock, [this]()
 -                       { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire); });
 +                       { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire) ||
@@ -1252,13 +1287,21 @@ index bb22474..f82307e 100644
          return;
      }
  
-@@ -2075,7 +2751,8 @@ void EeScheduler::waitForEvent()
+@@ -2073,9 +2758,14 @@ void EeScheduler::waitForEvent()
+         }
+     }
  
-     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
-                                                { return !m_events.empty() ||
+-    const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
+-                                               { return !m_events.empty() ||
 -                                                        m_stopRequested.load(std::memory_order_acquire); });
-+                                                        m_stopRequested.load(std::memory_order_acquire) ||
-+                                                        m_pauseRequested.load(std::memory_order_acquire); });
++    bool signaled = false;
++    {
++        const dips::Scope idle(dips::EeIdle); // Beta 3 dip recorder (the wait only, not the IOP catch-up below)
++        signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
++                                        { return !m_events.empty() ||
++                                                 m_stopRequested.load(std::memory_order_acquire) ||
++                                                 m_pauseRequested.load(std::memory_order_acquire); });
++    }
      if (!signaled)
      {
          const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
@@ -1368,10 +1411,12 @@ index 3949178..3595e6d 100644
              uint32_t count = 0;
              constexpr uint32_t kTimeout = 0x1000000;
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
-index 6eaafc7..8699711 100644
+index 6eaafc7..0a10f0b 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
-@@ -1,5 +1,15 @@
+@@ -1,5 +1,17 @@
++#include "../../../host/dip_recorder.h"
++#include "../../../host/mod_loader.h"
  #include <algorithm>
  #include <cctype>
 +#include <chrono>
@@ -1387,7 +1432,28 @@ index 6eaafc7..8699711 100644
  
  namespace
  {
-@@ -399,6 +409,129 @@ namespace
+@@ -386,11 +398,18 @@ namespace
+             return false;
+         }
+ 
++        // Beta 3 mod loader: an archive with replaced entries may grow; the game sees the new size, and its sectors
++        // are reserved so appended data can't overlap the next file.
++        uint64_t servedBytes = sizeBytes;
++        uint64_t modded = 0;
++        if (mod_loader::prepareFile(normalizeCdPathNoPrefix(ps2Path), path, sizeBytes, &modded))
++            servedBytes = modded;
++
+         CdFileEntry entry;
+         entry.hostPath = path;
+-        entry.sizeBytes = static_cast<uint32_t>(std::min<uint64_t>(sizeBytes, 0xFFFFFFFFu));
++        entry.sizeBytes = static_cast<uint32_t>(std::min<uint64_t>(servedBytes, 0xFFFFFFFFu));
+         entry.baseLbn = g_nextPseudoLbn;
+-        entry.sectors = sectorsForBytes(sizeBytes);
++        entry.sectors = sectorsForBytes(servedBytes);
+ 
+         g_nextPseudoLbn += entry.sectors + 1;
+         g_cdFilesByKey.emplace(key, entry);
+@@ -399,6 +418,131 @@ namespace
          return true;
      }
  
@@ -1409,6 +1475,8 @@ index 6eaafc7..8699711 100644
 +            static size_t s_reads = 0, s_bytes = 0;
 +            const Clock::time_point now = Clock::now();
 +            const double ms = std::chrono::duration<double, std::milli>(now - start).count();
++            if (dips::enabled()) // Beta 3 dip recorder
++                dips::add(dips::Disc, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count()));
 +            if (ms > 16.7 && s_notes < 200)
 +            {
 +                ++s_notes;
@@ -1517,12 +1585,18 @@ index 6eaafc7..8699711 100644
      bool readHostRange(const std::filesystem::path &path, uint64_t offsetBytes, uint8_t *dst, size_t byteCount)
      {
          if (!dst)
-@@ -412,6 +545,10 @@ namespace
+@@ -412,6 +556,16 @@ namespace
              return true;
          }
  
 +        // Disc reads run on the game thread, so slow storage holds the whole game up (music slips, late pictures).
 +        const DiscReadTimer discReadTimer(byteCount);
++        bool modOk = false;
++        if (mod_loader::read(path, offsetBytes, dst, byteCount, &modOk)) // Beta 3: an archive with mods
++        {
++            g_lastCdError = modOk ? 0 : -1;
++            return modOk;
++        }
 +        MovieReadAhead::onRead(path, offsetBytes, byteCount);
 +
          std::memset(dst, 0, byteCount);
@@ -2263,10 +2337,10 @@ index 9281d5f..d03f1c6 100644
          m_backend->WriteVram(psm, base, bw, x, y, value);
 diff --git a/ps2xRuntime/src/lib/gs/gs_pcsx2_mirror.cpp b/ps2xRuntime/src/lib/gs/gs_pcsx2_mirror.cpp
 new file mode 100644
-index 0000000..c373e3b
+index 0000000..5f19684
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_pcsx2_mirror.cpp
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,769 @@
 +// Budokai 3 recomp: PS2X_GS=pcsx2 sends everything the GS front end receives (GIF packets per path, register
 +// writes, native image uploads, privileged registers at vblank) to PCSX2's GS (OpenGL hardware renderer, see
 +// gs_pcsx2/ in the project folder), which draws on the GPU in an off-screen EGL context. Its frames replace the
@@ -2277,6 +2351,7 @@ index 0000000..c373e3b
 +// PS2X_GS_READBACK=sync reads frames back the slow, waiting way (milestone 1); default is one vblank late, no wait.
 +//
 +// PCSX2's GS is single-threaded and owns a GL context, so it runs on its own worker thread fed by a queue.
++#include "../host/dip_recorder.h"
 +#include "runtime/ps2_memory.h"
 +#include "runtime/gs/gs_backend.h"
 +#include "runtime/gs/gs_frontend.h"
@@ -2513,6 +2588,7 @@ index 0000000..c373e3b
 +                Command cmd;
 +                {
 +                    std::unique_lock<std::mutex> lock(g_queueMutex);
++                    const dips::Scope idle(dips::GsIdle); // Beta 3 dip recorder
 +                    g_queueCv.wait(lock, [] { return !g_queue.empty(); });
 +                    cmd = std::move(g_queue.front());
 +                    g_queue.pop_front();
@@ -2980,6 +3056,7 @@ index 0000000..c373e3b
 +            if (!(g_queuedVsyncs <= kMaxQueuedVsyncs || g_failed.load()))
 +            {
 +                const Clock::time_point t0 = Clock::now();
++                const dips::Scope waitGs(dips::EeWaitGs); // Beta 3 dip recorder: the game waits for the GS worker
 +                g_spaceCv.wait(lock, [] { return g_queuedVsyncs <= kMaxQueuedVsyncs || g_failed.load(); });
 +                const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
 +                g_statWaits.fetch_add(1u, std::memory_order_relaxed);
@@ -3211,6 +3288,812 @@ index c0507c7..2acd51d 100644
      m_queue.clear();
  }
  
+diff --git a/ps2xRuntime/src/lib/host/afs_overlay.cpp b/ps2xRuntime/src/lib/host/afs_overlay.cpp
+new file mode 100644
+index 0000000..6669f29
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/afs_overlay.cpp
+@@ -0,0 +1,157 @@
++#include "afs_overlay.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstring>
++
++namespace b3mod {
++namespace {
++constexpr uint32_t kSector = 2048;
++constexpr uint32_t kNameEntry = 48;  // name[32] + six uint16 date fields + uint32 size
++uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
++uint64_t round_up(uint64_t v) { return (v + kSector - 1) / kSector * kSector; }
++std::string lower(std::string s) {
++    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    return s;
++}
++}  // namespace
++
++bool parse_afs(const ReadFn& read, uint64_t file_size, std::vector<AfsEntry>* entries, std::string* err) {
++    auto fail = [&](const char* m) { if (err) *err = m; return false; };
++    uint8_t h[8];
++    if (file_size < 16 || !read(0, 8, h)) return fail("too small to be an AFS archive");
++    if (std::memcmp(h, "AFS\0", 4) != 0) return fail("not an AFS archive");
++    const uint32_t count = le32(h + 4);
++    if (count == 0 || count > 1000000 || 8ull + count * 8ull + 8 > file_size) return fail("bad entry count");
++    std::vector<uint8_t> t(count * 8u + 8u);
++    if (!read(8, static_cast<uint32_t>(t.size()), t.data())) return fail("can't read the entry table");
++    entries->assign(count, {});
++    for (uint32_t i = 0; i < count; i++) {
++        (*entries)[i].offset = le32(&t[i * 8]);
++        (*entries)[i].size = le32(&t[i * 8 + 4]);
++        if (uint64_t((*entries)[i].offset) + (*entries)[i].size > file_size) return fail("an entry runs past the end of the file");
++    }
++    // The name table pointer usually follows the entry table; some archives keep it just before the first entry.
++    uint32_t noff = le32(&t[count * 8]), nsize = le32(&t[count * 8 + 4]);
++    if (noff == 0 && (*entries)[0].offset >= 8) {
++        uint8_t p[8];
++        if (read((*entries)[0].offset - 8, 8, p)) { noff = le32(p); nsize = le32(p + 4); }
++    }
++    if (noff && nsize >= count * kNameEntry && uint64_t(noff) + nsize <= file_size) {
++        std::vector<uint8_t> n(count * kNameEntry);
++        if (read(noff, static_cast<uint32_t>(n.size()), n.data())) {
++            for (uint32_t i = 0; i < count; i++) {
++                const char* s = reinterpret_cast<const char*>(&n[i * kNameEntry]);
++                (*entries)[i].name.assign(s, strnlen(s, 32));
++            }
++        }
++    }
++    return true;
++}
++
++bool AfsOverlay::open(const ReadFn& read, uint64_t file_size, std::string* err, uint64_t appended_base) {
++    base_ = read;
++    file_size_ = file_size;
++    if (!parse_afs(read, file_size, &entries_, err)) return false;
++    toc_pos_ = 8;
++    names_ptr_pos_ = 8 + uint64_t(entries_.size()) * 8;
++    uint8_t p[8] = {};
++    read(names_ptr_pos_, 8, p);
++    names_off_ = le32(p);
++    names_size_ = le32(p + 4);
++    if (names_off_ == 0 && entries_[0].offset >= 8) {
++        names_ptr_pos_ = entries_[0].offset - 8;
++        read(names_ptr_pos_, 8, p);
++        names_off_ = le32(p);
++        names_size_ = le32(p + 4);
++    }
++    if (names_off_ + names_size_ > file_size_) names_off_ = names_size_ = 0;
++    appended_base_ = appended_base ? round_up(appended_base) : round_up(file_size);
++    if (appended_base_ < round_up(file_size)) { if (err) *err = "appended data must go past the end of the archive"; return false; }
++    virtual_size_ = file_size_;
++    repl_.clear();
++    placed_.clear();
++    patched_.clear();
++    built_ = false;
++    return true;
++}
++
++int AfsOverlay::find(const std::string& name) const {
++    const std::string n = lower(name);
++    for (size_t i = 0; i < entries_.size(); i++)
++        if (!entries_[i].name.empty() && lower(entries_[i].name) == n) return static_cast<int>(i);
++    return -1;
++}
++
++bool AfsOverlay::replace(int index, std::vector<uint8_t> data, std::string* err) {
++    if (index < 0 || index >= static_cast<int>(entries_.size())) { if (err) *err = "no such entry"; return false; }
++    if (data.size() > 0xFFFFFFFFull) { if (err) *err = "replacement too big"; return false; }
++    repl_[index] = std::move(data);
++    built_ = false;
++    return true;
++}
++
++bool AfsOverlay::replace(const std::string& name, std::vector<uint8_t> data, std::string* err) {
++    const int i = find(name);
++    if (i < 0) { if (err) *err = "the archive has no entry named " + name; return false; }
++    return replace(i, std::move(data), err);
++}
++
++bool AfsOverlay::build(std::string* err) {
++    placed_.clear();
++    patched_.clear();
++    uint64_t next = appended_base_;
++    auto put32 = [&](uint64_t at, uint32_t v) { for (int b = 0; b < 4; b++) patched_[at + b] = uint8_t(v >> (8 * b)); };
++    for (auto& [idx, data] : repl_) {
++        const AfsEntry& e = entries_[idx];
++        const uint64_t slot = round_up(std::max<uint64_t>(e.size, 1));
++        uint64_t start, slot_end;
++        if (data.size() <= slot) {
++            start = e.offset;  // fits: in place; the whole old slot is covered, so no old bytes show through
++            slot_end = start + slot;
++        } else {
++            start = next;
++            next = round_up(next + data.size());
++            if (start > 0xFFFFFFFFull || next > 0xFFFFFFFFull + 1ull) {
++                if (err) *err = "replacements don't fit in a 4 GB archive offset range";
++                return false;
++            }
++            slot_end = next;
++        }
++        placed_.push_back({start, data, slot_end});
++        put32(toc_pos_ + uint64_t(idx) * 8, static_cast<uint32_t>(start));
++        put32(toc_pos_ + uint64_t(idx) * 8 + 4, static_cast<uint32_t>(data.size()));
++        if (names_off_ && names_size_ >= entries_.size() * uint64_t(kNameEntry))
++            put32(names_off_ + uint64_t(idx) * kNameEntry + 44, static_cast<uint32_t>(data.size()));
++    }
++    // Two in-place replacements can't overlap (their slots are separate entries); appended ones are laid out in turn.
++    virtual_size_ = std::max<uint64_t>(file_size_, next == appended_base_ ? file_size_ : next);
++    built_ = true;
++    return true;
++}
++
++bool AfsOverlay::read(uint64_t offset, uint32_t len, uint8_t* out) const {
++    if (!built_ && !repl_.empty()) return false;  // build() first
++    if (offset + len > virtual_size_) return false;
++    // Start from the original where it exists (zeros past its end), then splice replacements and patched bytes in.
++    if (offset < file_size_) {
++        const uint32_t n = static_cast<uint32_t>(std::min<uint64_t>(len, file_size_ - offset));
++        if (!base_(offset, n, out)) return false;
++        if (n < len) std::memset(out + n, 0, len - n);
++    } else {
++        std::memset(out, 0, len);
++    }
++    const uint64_t end = offset + len;
++    for (const auto& p : placed_) {
++        if (p.slot_end <= offset || p.start >= end) continue;
++        // inside this replacement's slot: its data, zeros after it (the game reads 'size' bytes)
++        const uint64_t a = std::max(offset, p.start), b = std::min(end, p.slot_end);
++        for (uint64_t o = a; o < b; o++) {
++            const uint64_t k = o - p.start;
++            out[o - offset] = k < p.data.size() ? p.data[k] : 0;
++        }
++    }
++    for (auto it = patched_.lower_bound(offset); it != patched_.end() && it->first < end; ++it) out[it->first - offset] = it->second;
++    return true;
++}
++}  // namespace b3mod
+diff --git a/ps2xRuntime/src/lib/host/afs_overlay.h b/ps2xRuntime/src/lib/host/afs_overlay.h
+new file mode 100644
+index 0000000..0f517fa
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/afs_overlay.h
+@@ -0,0 +1,62 @@
++// Mod loader core (Beta 3+ prep): serve replacement files in place of entries in the game's AFS archives, without
++// changing the player's disc files. The game reads an archive's table of contents (TOC), then reads entries by
++// offset; this overlay answers those reads with a patched TOC and the replacement data.
++//
++// Works at the level of "bytes at an offset inside one archive file". The runtime calls read() for any read that
++// falls inside a registered archive (it knows which file a read is for, or maps the disc sector to it).
++//
++// Learned from the general idea of Burst Limit Recompiled's virtual archive; no code copied (its repo has no licence).
++#pragma once
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace b3mod {
++struct AfsEntry {
++    uint32_t offset = 0, size = 0;
++    std::string name;  // from the name table, if the archive has one
++};
++
++// Reads 'len' bytes at 'offset' of the original archive into 'out'. Returns false past the end or on error.
++using ReadFn = std::function<bool(uint64_t offset, uint32_t len, uint8_t* out)>;
++
++// Parses an AFS archive's header, entry table and (if present) name table.
++bool parse_afs(const ReadFn& read, uint64_t file_size, std::vector<AfsEntry>* entries, std::string* err);
++
++class AfsOverlay {
++public:
++    // 'appended_base': where data that doesn't fit its original slot goes, as an offset inside the archive.
++    //   0 = just past the end of the original file (right when the runtime reads by file);
++    //   a runtime that reads by disc sector from one image must pass an offset past the end of the disc instead,
++    //   so appended data can't collide with the next file on the disc.
++    bool open(const ReadFn& read, uint64_t file_size, std::string* err, uint64_t appended_base = 0);
++    const std::vector<AfsEntry>& entries() const { return entries_; }
++    int find(const std::string& name) const;  // entry index by name (case-insensitive), -1 if none
++
++    // Queue a replacement. Data that fits the original slot (rounded up to 2048 bytes) is served in place;
++    // bigger data is appended. Replacing the same entry again overrides the earlier one (later mods win).
++    bool replace(int index, std::vector<uint8_t> data, std::string* err);
++    bool replace(const std::string& name, std::vector<uint8_t> data, std::string* err);
++    bool build(std::string* err);  // lays out appended data and patches the TOC; call after all replace()
++
++    // The virtual archive: original bytes, with the patched TOC and replacement data spliced in.
++    bool read(uint64_t offset, uint32_t len, uint8_t* out) const;
++    uint64_t virtual_size() const { return virtual_size_; }
++    size_t replacement_count() const { return repl_.size(); }
++
++private:
++    struct Placed { uint64_t start; std::vector<uint8_t> data; uint64_t slot_end; };
++    ReadFn base_;
++    uint64_t file_size_ = 0, appended_base_ = 0, virtual_size_ = 0;
++    std::vector<AfsEntry> entries_;
++    uint64_t toc_pos_ = 0;        // where the entry table starts (8)
++    uint64_t names_ptr_pos_ = 0;  // where the name-table pointer is stored
++    uint64_t names_off_ = 0, names_size_ = 0;
++    std::map<int, std::vector<uint8_t>> repl_;
++    std::vector<Placed> placed_;
++    std::map<uint64_t, uint8_t> patched_;  // patched TOC/name-table bytes by offset (small)
++    bool built_ = false;
++};
++}  // namespace b3mod
+diff --git a/ps2xRuntime/src/lib/host/controls.cpp b/ps2xRuntime/src/lib/host/controls.cpp
+new file mode 100644
+index 0000000..698cef9
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/controls.cpp
+@@ -0,0 +1,261 @@
++// Beta 3 (A5): button remapping. See controls.h.
++#include "controls.h"
++
++#include "raylib.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdio>
++#include <cstdlib>
++#include <sstream>
++
++namespace controls
++{
++    const std::vector<Button> &buttons()
++    {
++        // Masks as in ps2_pad.cpp. Default keys are the Beta 1/2 keyboard layout, unchanged.
++        static const std::vector<Button> b = {
++            {"up", "Up", 0x0010u, "up w"},
++            {"down", "Down", 0x0040u, "down s"},
++            {"left", "Left", 0x0080u, "left a"},
++            {"right", "Right", 0x0020u, "right d"},
++            {"cross", "Cross", 0x4000u, "x space"},
++            {"circle", "Circle", 0x2000u, "c escape"},
++            {"square", "Square", 0x8000u, "z kp_0"},
++            {"triangle", "Triangle", 0x1000u, "v kp_1"},
++            {"l1", "L1", 0x0400u, "q"},
++            {"r1", "R1", 0x0800u, "e"},
++            {"l2", "L2", 0x0100u, "left_shift"},
++            {"r2", "R2", 0x0200u, "right_shift"},
++            {"start", "Start", 0x0008u, "enter kp_enter"},
++            {"select", "Select", 0x0001u, "tab"},
++            {"l3", "L3", 0x0002u, "none"},
++            {"r3", "R3", 0x0004u, "none"},
++        };
++        return b;
++    }
++
++    int indexOf(const std::string &name)
++    {
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            if (name == b[i].name)
++                return static_cast<int>(i);
++        return -1;
++    }
++
++    Table identity()
++    {
++        Table t{};
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            t[i] = b[i].mask;
++        return t;
++    }
++
++    uint16_t remap(const Table &t, uint16_t pressed)
++    {
++        uint16_t out = 0u;
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            if (pressed & b[i].mask)
++                out |= t[i];
++        return out;
++    }
++
++    bool anySwapped(const Table &t) { return t != identity(); }
++
++    namespace
++    {
++        std::string envName(const char *prefix, const char *button)
++        {
++            std::string s = prefix;
++            for (const char *c = button; *c; ++c)
++                s += static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
++            return s;
++        }
++    }
++
++    const Table &activeTable()
++    {
++        static const Table t = []
++        {
++            const Table table = tableFrom([](const char *name) {
++                const char *v = std::getenv(envName("PS2X_BUTTON_", name).c_str());
++                return std::string(v ? v : "");
++            });
++            if (anySwapped(table))
++            {
++                std::string line;
++                const auto &b = buttons();
++                for (std::size_t i = 0; i < b.size(); ++i)
++                    if (table[i] != b[i].mask)
++                        for (const auto &to : b)
++                            if (to.mask == table[i])
++                                line += std::string(line.empty() ? "" : ", ") + b[i].label + " -> " + to.label;
++                std::fprintf(stderr, "[controls] buttons swapped: %s\n", line.c_str());
++            }
++            return table;
++        }();
++        return t;
++    }
++
++    namespace
++    {
++        struct KeyName
++        {
++            const char *name;
++            int code;
++        };
++        const std::vector<KeyName> &keyNames()
++        {
++            static const std::vector<KeyName> k = []
++            {
++                std::vector<KeyName> v;
++                static const char *letters[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
++                                                "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"};
++                for (int i = 0; i < 26; ++i)
++                    v.push_back({letters[i], KEY_A + i});
++                static const char *digits[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
++                for (int i = 0; i < 10; ++i)
++                    v.push_back({digits[i], KEY_ZERO + i});
++                static const char *fkeys[] = {"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"};
++                for (int i = 0; i < 12; ++i)
++                    v.push_back({fkeys[i], KEY_F1 + i});
++                static const char *kp[] = {"kp_0", "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7", "kp_8", "kp_9"};
++                for (int i = 0; i < 10; ++i)
++                    v.push_back({kp[i], KEY_KP_0 + i});
++                const KeyName rest[] = {
++                    {"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT},
++                    {"space", KEY_SPACE}, {"enter", KEY_ENTER}, {"escape", KEY_ESCAPE}, {"tab", KEY_TAB},
++                    {"backspace", KEY_BACKSPACE}, {"insert", KEY_INSERT}, {"delete", KEY_DELETE}, {"home", KEY_HOME},
++                    {"end", KEY_END}, {"page_up", KEY_PAGE_UP}, {"page_down", KEY_PAGE_DOWN},
++                    {"left_shift", KEY_LEFT_SHIFT}, {"right_shift", KEY_RIGHT_SHIFT},
++                    {"left_control", KEY_LEFT_CONTROL}, {"right_control", KEY_RIGHT_CONTROL},
++                    {"left_alt", KEY_LEFT_ALT}, {"right_alt", KEY_RIGHT_ALT},
++                    {"kp_enter", KEY_KP_ENTER}, {"kp_add", KEY_KP_ADD}, {"kp_subtract", KEY_KP_SUBTRACT},
++                    {"kp_multiply", KEY_KP_MULTIPLY}, {"kp_divide", KEY_KP_DIVIDE}, {"kp_decimal", KEY_KP_DECIMAL},
++                    {"comma", KEY_COMMA}, {"period", KEY_PERIOD}, {"slash", KEY_SLASH}, {"semicolon", KEY_SEMICOLON},
++                    {"apostrophe", KEY_APOSTROPHE}, {"minus", KEY_MINUS}, {"equal", KEY_EQUAL},
++                    {"left_bracket", KEY_LEFT_BRACKET}, {"right_bracket", KEY_RIGHT_BRACKET},
++                    {"backslash", KEY_BACKSLASH}, {"grave", KEY_GRAVE}};
++                for (const auto &r : rest)
++                    v.push_back(r);
++                return v;
++            }();
++            return k;
++        }
++
++        std::vector<std::string> words(const std::string &value)
++        {
++            std::vector<std::string> out;
++            std::istringstream in(value);
++            std::string w;
++            while (in >> w)
++            {
++                for (char &c : w)
++                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++                out.push_back(w);
++            }
++            return out;
++        }
++    }
++
++    int keyCode(const std::string &name)
++    {
++        for (const auto &k : keyNames())
++            if (name == k.name)
++                return k.code;
++        return 0;
++    }
++
++    std::string keyName(int code)
++    {
++        for (const auto &k : keyNames())
++            if (code == k.code)
++                return k.name;
++        return "";
++    }
++
++    bool validKeyList(const std::string &value)
++    {
++        const auto w = words(value);
++        if (w.empty())
++            return false;
++        if (w.size() == 1 && w[0] == "none")
++            return true;
++        if (w.size() > 4)
++            return false;
++        for (const auto &x : w)
++            if (keyCode(x) == 0)
++                return false;
++        return true;
++    }
++
++    std::vector<int> parseKeyList(const std::string &value)
++    {
++        std::vector<int> out;
++        if (!validKeyList(value))
++            return out;
++        for (const auto &x : words(value))
++            if (const int c = keyCode(x); c != 0 && std::find(out.begin(), out.end(), c) == out.end())
++                out.push_back(c);
++        return out;
++    }
++
++    const std::vector<std::vector<int>> &activeKeys()
++    {
++        static const std::vector<std::vector<int>> keys = []
++        {
++            std::vector<std::vector<int>> k;
++            bool changed = false;
++            for (const auto &b : buttons())
++            {
++                const char *v = std::getenv(envName("PS2X_KEYS_", b.name).c_str());
++                const bool use = v && *v && validKeyList(v);
++                k.push_back(parseKeyList(use ? v : b.defaultKeys));
++                changed = changed || (use && parseKeyList(v) != parseKeyList(b.defaultKeys));
++            }
++            if (changed)
++            {
++                std::string line;
++                const auto &b = buttons();
++                for (std::size_t i = 0; i < b.size(); ++i)
++                {
++                    std::string names;
++                    for (int c : k[i])
++                        names += (names.empty() ? "" : " ") + keyName(c);
++                    line += std::string(i ? ", " : "") + b[i].label + " " + (names.empty() ? "none" : names);
++                }
++                std::fprintf(stderr, "[controls] keyboard: %s\n", line.c_str());
++            }
++            return k;
++        }();
++        return keys;
++    }
++
++    uint16_t padMaskForKey(int key)
++    {
++        uint16_t mask = 0u;
++        const auto &k = activeKeys();
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++            if (std::find(k[i].begin(), k[i].end(), key) != k[i].end())
++                mask |= b[i].mask;
++        return mask;
++    }
++
++    const std::vector<int> &allBoundKeys()
++    {
++        static const std::vector<int> all = []
++        {
++            std::vector<int> v;
++            for (const auto &list : activeKeys())
++                for (int c : list)
++                    if (std::find(v.begin(), v.end(), c) == v.end())
++                        v.push_back(c);
++            return v;
++        }();
++        return all;
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/controls.h b/ps2xRuntime/src/lib/host/controls.h
+new file mode 100644
+index 0000000..02c31b2
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/controls.h
+@@ -0,0 +1,67 @@
++// Beta 3 (A5): button remapping.
++//
++// Two separate things, both read from settings.txt through player_settings (and their launch options):
++//  - Button swap, for every input (the Steam Deck's own controller, Steam's or another gamepad, and the keyboard):
++//    button_<name> = <name> says which PS2 button that button gives. button_cross = square makes Cross act as Square.
++//    The default is each button giving itself. It is applied to what the game receives, after the quick menu has
++//    looked at the real buttons, so holding Select still opens the quick menu whatever Select is swapped to.
++//  - Keyboard keys: keys_<name> = key names (spaces between), or "none". keys_cross = x space is the default.
++//    The defaults are exactly the keys Beta 1 and 2 used.
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace controls
++{
++    struct Button
++    {
++        const char *name;  // in settings.txt: up, down, ..., cross, ..., l3, r3
++        const char *label; // for messages and the launcher: "Cross", "L1", ...
++        uint16_t mask;     // PS2 pad bit (pressed = 1 in this module)
++        const char *defaultKeys;
++    };
++    // The 16 PS2 buttons, in settings order.
++    const std::vector<Button> &buttons();
++    int indexOf(const std::string &name); // -1 if unknown
++
++    // target[i] = the mask button i gives. Identity by default.
++    using Table = std::array<uint16_t, 16>;
++    Table identity();
++    // Builds the table from button_<name> values (getValue(name) returns "" when not set; unknown names are ignored).
++    template <typename GetValue>
++    Table tableFrom(GetValue getValue)
++    {
++        Table t = identity();
++        const auto &b = buttons();
++        for (std::size_t i = 0; i < b.size(); ++i)
++        {
++            const std::string v = getValue(b[i].name);
++            const int j = indexOf(v);
++            if (j >= 0)
++                t[i] = b[static_cast<std::size_t>(j)].mask;
++        }
++        return t;
++    }
++    // pressed: PS2 buttons pressed (1 = down). Returns what the game should see.
++    uint16_t remap(const Table &t, uint16_t pressed);
++    // The table from the environment (PS2X_BUTTON_<NAME>, which player_settings sets from the file). Read once.
++    const Table &activeTable();
++    bool anySwapped(const Table &t);
++
++    // Keyboard. Key names are lower case: a..z, 0..9, f1..f12, up, down, left, right, space, enter, escape, tab,
++    // backspace, insert, delete, home, end, page_up, page_down, left_shift, right_shift, left_control, right_control,
++    // left_alt, right_alt, kp_0..kp_9, kp_enter, kp_add, kp_subtract, kp_multiply, kp_divide, kp_decimal, comma,
++    // period, slash, semicolon, apostrophe, minus, equal, left_bracket, right_bracket, backslash, grave.
++    int keyCode(const std::string &name);         // raylib KEY_* value, 0 if unknown
++    std::string keyName(int code);                // "" if not in the list
++    bool validKeyList(const std::string &value);  // "none", or one or more known names separated by spaces
++    std::vector<int> parseKeyList(const std::string &value);
++
++    // For each PS2 button, the keys that press it (from PS2X_KEYS_<NAME>, else the default). Read once.
++    const std::vector<std::vector<int>> &activeKeys();
++    uint16_t padMaskForKey(int key);              // which PS2 buttons this key presses (keyboard layout in use)
++    const std::vector<int> &allBoundKeys();       // every key that presses something
++}
+diff --git a/ps2xRuntime/src/lib/host/dip_recorder.cpp b/ps2xRuntime/src/lib/host/dip_recorder.cpp
+new file mode 100644
+index 0000000..98eef1a
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/dip_recorder.cpp
+@@ -0,0 +1,146 @@
++// Beta 3 prep: the slow-frame recorder (see dip_recorder.h).
++#include "dip_recorder.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++namespace dips
++{
++    namespace
++    {
++        constexpr int kHistory = 256;    // rows kept (about 4 s at 60 fps)
++        constexpr int kBefore = 60;      // rows before the slow frame in a dump
++        constexpr int kAfter = 30;       // and after it
++        constexpr int kMaxDumps = 40;    // per run, so a bad run can't flood the log
++        constexpr double kGapMs = 2000;  // at least this long between dumps
++
++        struct State
++        {
++            Row rows[kHistory];
++            uint64_t count = 0;          // rows pushed so far
++            uint64_t pendingAt = 0;      // row index of a slow frame waiting for its "after" rows (0 = none)
++            double pendingMs = 0;
++            int dumps = 0;
++            double sinceDumpMs = 1e9;
++            double clockMs = 0;
++            uint64_t last[kCounters] = {};
++            uint64_t lastVsync = 0, lastUnderruns = 0, lastFrameNs = 0;
++            bool primed = false;
++        };
++        State g;
++
++        double threshold()
++        {
++            static const double ms = [] {
++                const char *v = std::getenv("PS2X_DIP_MS");
++                const double d = v ? std::atof(v) : 0.0;
++                return d > 1.0 ? d : 25.0;
++            }();
++            return ms;
++        }
++
++        std::string dumpText(uint64_t slowIndex, double slowMs, double clockMs)
++        {
++            std::string s;
++            char line[256];
++            std::snprintf(line, sizeof line, "[dips] slow frame: %.1f ms at %.2f s. Rows: ms per host frame\n", slowMs,
++                          clockMs / 1000.0);
++            s += line;
++            s += "[dips]  frame    dt  vbl ee_idle  ee_gs ee_vu1    iop   disc gs_idle underrun\n";
++            const uint64_t first = slowIndex >= kBefore ? slowIndex - kBefore : 0;
++            const uint64_t lastRow = std::min<uint64_t>(slowIndex + kAfter, g.count - 1);
++            for (uint64_t i = first; i <= lastRow; ++i)
++            {
++                const Row &r = g.rows[i % kHistory];
++                const long rel = static_cast<long>(i) - static_cast<long>(slowIndex);
++                std::snprintf(line, sizeof line, "[dips] %c%+5ld %5.1f %4d %7.1f %6.1f %6.1f %6.1f %6.1f %7.1f %8d\n",
++                              rel == 0 ? '>' : ' ', rel, r.dtMs, r.vbl, r.ee[0], r.ee[1], r.ee[2], r.ee[3], r.ee[4],
++                              r.gsIdleMs, r.underruns);
++                s += line;
++            }
++            return s;
++        }
++
++        // Returns the dump text if this row completed one.
++        std::string push(const Row &row, double thresholdMs)
++        {
++            g.rows[g.count % kHistory] = row;
++            const uint64_t index = g.count++;
++            g.clockMs += row.dtMs;
++            g.sinceDumpMs += row.dtMs;
++            if (!g.pendingAt && row.dtMs > thresholdMs && g.dumps < kMaxDumps && g.sinceDumpMs >= kGapMs && index > 0)
++            {
++                g.pendingAt = index;
++                g.pendingMs = row.dtMs;
++            }
++            if (g.pendingAt && index >= g.pendingAt + kAfter)
++            {
++                const std::string text = dumpText(g.pendingAt, g.pendingMs, g.clockMs);
++                g.pendingAt = 0;
++                ++g.dumps;
++                g.sinceDumpMs = 0;
++                if (g.dumps == kMaxDumps)
++                    return text + "[dips] that's " + std::to_string(kMaxDumps) + " dumps; no more this run\n";
++                return text;
++            }
++            return {};
++        }
++    }
++
++    bool enabledSlow()
++    {
++        const char *v = std::getenv("PS2X_DIP_RECORDER");
++        const bool on = v && v[0] == '1';
++        if (on)
++            std::fprintf(stderr, "[dips] recorder on: frames slower than %.0f ms are logged with the second around them\n",
++                         threshold());
++        return on;
++    }
++
++    void frame(uint64_t vsyncTick, uint64_t underruns)
++    {
++        if (!enabled())
++            return;
++        const uint64_t now = nowNs();
++        uint64_t cur[kCounters];
++        for (int i = 0; i < kCounters; ++i)
++            cur[i] = g_ns[i].load(std::memory_order_relaxed);
++        if (!g.primed)
++        {
++            std::memcpy(g.last, cur, sizeof cur);
++            g.lastVsync = vsyncTick;
++            g.lastUnderruns = underruns;
++            g.lastFrameNs = now;
++            g.primed = true;
++            return;
++        }
++        Row r{};
++        r.dtMs = (now - g.lastFrameNs) / 1e6;
++        for (int i = 0; i < 5; ++i)
++            r.ee[i] = (cur[i] - g.last[i]) / 1e6;
++        r.gsIdleMs = (cur[GsIdle] - g.last[GsIdle]) / 1e6;
++        r.vbl = static_cast<int>(vsyncTick - g.lastVsync);
++        r.underruns = static_cast<int>(underruns - g.lastUnderruns);
++        std::memcpy(g.last, cur, sizeof cur);
++        g.lastVsync = vsyncTick;
++        g.lastUnderruns = underruns;
++        g.lastFrameNs = now;
++        const std::string text = push(r, threshold());
++        if (!text.empty())
++            std::fputs(text.c_str(), stderr);
++    }
++
++    bool pushRowForTests(const Row &row, double thresholdMs, char *out, unsigned outSize)
++    {
++        const std::string text = push(row, thresholdMs);
++        if (out && outSize)
++        {
++            std::strncpy(out, text.c_str(), outSize - 1);
++            out[outSize - 1] = 0;
++        }
++        return !text.empty();
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/dip_recorder.h b/ps2xRuntime/src/lib/host/dip_recorder.h
+new file mode 100644
+index 0000000..b0cb795
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/dip_recorder.h
+@@ -0,0 +1,77 @@
++// Beta 3 prep: the slow-frame ("dip") recorder. Off unless PS2X_DIP_RECORDER=1.
++//
++// Every thread adds the time it spends in a few places to shared counters; once a host frame, the render thread turns
++// the counters into one row per frame and keeps the last few seconds. When a frame is slower than PS2X_DIP_MS
++// (default 25 ms), the rows from about a second before to half a second after it go to the log, so a dip shows what
++// each part of the program was doing around it:
++//   ee_idle   the game thread waiting for the next event (vblank, timer): time it had to spare
++//   ee_gs     the game thread waiting for the GS worker to catch up (its queue was full)
++//   ee_vu1    the game thread waiting for the VU1 thread
++//   iop       running the IOP (sound, disc, pad) on the game thread
++//   disc      reading the disc (on the game thread)
++//   gs_idle   the GS worker waiting for work (the rest of its frame it was drawing)
++//   vbl       PS2 vblanks in this host frame (1 = on time, 0 = the game fell behind)
++//   underrun  sound device ran dry this frame
++// Cost when off: one well-predicted branch at each point.
++#pragma once
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++
++namespace dips
++{
++    enum Counter : int
++    {
++        EeIdle,
++        EeWaitGs,
++        EeWaitVu1,
++        Iop,
++        Disc,
++        GsIdle,
++        kCounters
++    };
++
++    bool enabledSlow();
++    inline bool enabled()
++    {
++        static const bool on = enabledSlow();
++        return on;
++    }
++
++    inline std::atomic<uint64_t> g_ns[kCounters];
++
++    inline uint64_t nowNs()
++    {
++        return static_cast<uint64_t>(
++            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
++    }
++
++    inline void add(Counter c, uint64_t ns) { g_ns[c].fetch_add(ns, std::memory_order_relaxed); }
++
++    // Times a scope into counter c (only when the recorder is on).
++    struct Scope
++    {
++        Counter c;
++        uint64_t t0;
++        explicit Scope(Counter counter) : c(counter), t0(enabled() ? nowNs() : 0) {}
++        ~Scope()
++        {
++            if (t0)
++                add(c, nowNs() - t0);
++        }
++    };
++
++    // Render thread, once per host frame (after EndDrawing). vsyncTick: the scheduler's vblank count; underruns: the
++    // sound device's running underrun count.
++    void frame(uint64_t vsyncTick, uint64_t underruns);
++
++    // ---- for tests ----
++    struct Row
++    {
++        double dtMs, ee[5], gsIdleMs; // ee: EeIdle, EeWaitGs, EeWaitVu1, Iop, Disc in ms
++        int vbl;
++        int underruns;
++    };
++    // Feeds one row as if a frame had just finished; returns true if this call wrote a dump. thresholdMs: slow frame.
++    bool pushRowForTests(const Row &row, double thresholdMs, char *out, unsigned outSize);
++}
 diff --git a/ps2xRuntime/src/lib/host/host_rumble.cpp b/ps2xRuntime/src/lib/host/host_rumble.cpp
 new file mode 100644
 index 0000000..d707544
@@ -3497,6 +4380,352 @@ index 0000000..905315c
 +    constexpr int64_t kStaleMs = 500;
 +    // What the motors should do now.
 +    Motor wanted(Motor game, bool enabled, bool paused, int64_t msSinceHeartbeat);
++}
+diff --git a/ps2xRuntime/src/lib/host/mod_loader.cpp b/ps2xRuntime/src/lib/host/mod_loader.cpp
+new file mode 100644
+index 0000000..93c6e7a
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/mod_loader.cpp
+@@ -0,0 +1,297 @@
++// Beta 3 prep: the mod loader's runtime side (see mod_loader.h).
++#include "mod_loader.h"
++
++#include "afs_overlay.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <vector>
++
++namespace fs = std::filesystem;
++
++namespace mod_loader
++{
++    namespace
++    {
++        struct Replacement
++        {
++            std::string mod;     // folder name, for the log
++            fs::path file;       // the replacement data
++            std::string entry;   // entry name, or "#<index>"
++        };
++
++        struct State
++        {
++            bool scanned = false;
++            bool off = false;
++            // archive path key (lower case, '/') -> replacements in load order
++            std::map<std::string, std::vector<Replacement>> byArchive;
++            // host path string -> overlay
++            std::map<std::string, std::unique_ptr<b3mod::AfsOverlay>> overlays;
++        };
++
++        std::mutex g_mutex;
++        State g_state;
++
++        std::string lower(std::string s)
++        {
++            for (char &c : s)
++                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++            return s;
++        }
++
++        std::string trim(const std::string &s)
++        {
++            const auto b = s.find_first_not_of(" \t\r");
++            if (b == std::string::npos)
++                return "";
++            return s.substr(b, s.find_last_not_of(" \t\r") - b + 1);
++        }
++
++        // "\USR\DATA_CMN.AFS;1" or "usr/data_cmn.afs" -> "usr/data_cmn.afs"
++        std::string archiveKey(std::string p)
++        {
++            std::replace(p.begin(), p.end(), '\\', '/');
++            if (const auto semi = p.find(';'); semi != std::string::npos)
++                p.resize(semi);
++            while (!p.empty() && p.front() == '/')
++                p.erase(p.begin());
++            if (p.rfind("cdrom0:", 0) == 0)
++                p = p.substr(7);
++            while (!p.empty() && p.front() == '/')
++                p.erase(p.begin());
++            return lower(p);
++        }
++
++        fs::path modsDir()
++        {
++            if (const char *e = std::getenv("PS2X_MODS_DIR"); e && *e)
++                return e;
++            if (const char *x = std::getenv("XDG_DATA_HOME"); x && *x)
++                return fs::path(x) / "budokai3-recomp" / "mods";
++            if (const char *h = std::getenv("HOME"); h && *h)
++                return fs::path(h) / ".local" / "share" / "budokai3-recomp" / "mods";
++            return {};
++        }
++
++        void scanLocked()
++        {
++            if (g_state.scanned)
++                return;
++            g_state.scanned = true;
++            if (const char *v = std::getenv("PS2X_MODS"); v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0))
++            {
++                g_state.off = true;
++                std::fprintf(stderr, "[mods] off (PS2X_MODS=off)\n");
++                return;
++            }
++            const fs::path dir = modsDir();
++            std::ifstream list(dir / "enabled.txt");
++            if (dir.empty() || !list)
++                return; // no mods: say nothing, the usual case
++            std::string line;
++            int mods = 0;
++            while (std::getline(list, line))
++            {
++                if (const auto h = line.find('#'); h != std::string::npos)
++                    line.resize(h);
++                const std::string name = trim(line);
++                if (name.empty())
++                    continue;
++                if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos || name == "." ||
++                    name == "..")
++                {
++                    std::fprintf(stderr, "[mods] enabled.txt: \"%s\" is not a folder name; skipped\n", name.c_str());
++                    continue;
++                }
++                const fs::path modDir = dir / name;
++                std::error_code ec;
++                if (!fs::is_directory(modDir, ec))
++                {
++                    std::fprintf(stderr, "[mods] enabled.txt: no folder \"%s\" in %s; skipped\n", name.c_str(),
++                                 dir.string().c_str());
++                    continue;
++                }
++                ++mods;
++                // Every file below the mod folder, except mod.txt and other top-level files: the last path part is
++                // the entry, the rest is the archive's path on the disc.
++                for (auto it = fs::recursive_directory_iterator(modDir, fs::directory_options::skip_permission_denied, ec);
++                     !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
++                {
++                    if (!it->is_regular_file(ec))
++                        continue;
++                    const fs::path rel = fs::relative(it->path(), modDir, ec);
++                    if (ec || !rel.has_parent_path() || rel.parent_path().empty())
++                        continue; // top-level files (mod.txt, readme) aren't replacements
++                    {
++                        // A "modes" folder (any case) is reserved for a later version's game modes, not disc files.
++                        std::string top = rel.begin()->string();
++                        for (char &c : top)
++                            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++                        if (top == "modes")
++                            continue;
++                    }
++                    g_state.byArchive[archiveKey(rel.parent_path().generic_string())].push_back(
++                        Replacement{name, it->path(), rel.filename().string()});
++                }
++            }
++            std::fprintf(stderr, "[mods] %d mod(s) on from %s, %zu archive(s) affected\n", mods, dir.string().c_str(),
++                         g_state.byArchive.size());
++        }
++
++        bool readFile(const fs::path &p, std::vector<uint8_t> *out)
++        {
++            std::ifstream in(p, std::ios::binary);
++            if (!in)
++                return false;
++            in.seekg(0, std::ios::end);
++            const std::streamoff n = in.tellg();
++            if (n < 0 || n > (256ll << 20)) // over 256 MB is surely a mistake
++                return false;
++            in.seekg(0);
++            out->resize(static_cast<size_t>(n));
++            in.read(reinterpret_cast<char *>(out->data()), n);
++            return static_cast<bool>(in) || n == 0;
++        }
++
++        // "#12" or "#12.bin" -> 12; anything else -> -1
++        int entryIndex(const std::string &entry)
++        {
++            if (entry.size() < 2 || entry[0] != '#')
++                return -1;
++            size_t i = 1;
++            long n = 0;
++            while (i < entry.size() && std::isdigit(static_cast<unsigned char>(entry[i])) && n < 1000000)
++                n = n * 10 + (entry[i++] - '0');
++            if (i == 1 || (i < entry.size() && entry[i] != '.'))
++                return -1;
++            return static_cast<int>(n);
++        }
++    }
++
++    bool prepareFile(const std::string &relativePath, const fs::path &hostPath, uint64_t fileSize, uint64_t *virtualSize)
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        scanLocked();
++        if (g_state.off)
++            return false;
++        const auto it = g_state.byArchive.find(archiveKey(relativePath));
++        if (it == g_state.byArchive.end())
++            return false;
++        const std::string hostKey = hostPath.string();
++        if (auto existing = g_state.overlays.find(hostKey); existing != g_state.overlays.end())
++        {
++            *virtualSize = existing->second->virtual_size();
++            return true;
++        }
++
++        const fs::path src = hostPath;
++        b3mod::ReadFn readOriginal = [src](uint64_t offset, uint32_t len, uint8_t *out) {
++            std::ifstream in(src, std::ios::binary);
++            if (!in)
++                return false;
++            in.seekg(static_cast<std::streamoff>(offset));
++            in.read(reinterpret_cast<char *>(out), len);
++            return static_cast<bool>(in);
++        };
++        auto overlay = std::make_unique<b3mod::AfsOverlay>();
++        std::string err;
++        if (!overlay->open(readOriginal, fileSize, &err))
++        {
++            std::fprintf(stderr, "[mods] %s: not an archive the mod loader understands (%s); its mods are ignored\n",
++                         relativePath.c_str(), err.c_str());
++            return false;
++        }
++        int applied = 0;
++        for (const Replacement &r : it->second)
++        {
++            std::vector<uint8_t> data;
++            if (!readFile(r.file, &data))
++            {
++                std::fprintf(stderr, "[mods] %s: couldn't read %s; skipped\n", r.mod.c_str(), r.file.string().c_str());
++                continue;
++            }
++            const int index = entryIndex(r.entry);
++            const bool ok = index >= 0 ? overlay->replace(index, std::move(data), &err)
++                                       : overlay->replace(r.entry, std::move(data), &err);
++            if (!ok)
++            {
++                std::fprintf(stderr, "[mods] %s: %s entry \"%s\" not replaced (%s)\n", r.mod.c_str(),
++                             relativePath.c_str(), r.entry.c_str(), err.c_str());
++                continue;
++            }
++            ++applied;
++            std::fprintf(stderr, "[mods] %s: %s entry \"%s\" replaced\n", r.mod.c_str(), relativePath.c_str(),
++                         r.entry.c_str());
++        }
++        if (applied == 0 || !overlay->build(&err))
++        {
++            if (applied > 0)
++                std::fprintf(stderr, "[mods] %s: couldn't lay out the replacements (%s); its mods are ignored\n",
++                             relativePath.c_str(), err.c_str());
++            return false;
++        }
++        *virtualSize = overlay->virtual_size();
++        if (*virtualSize != fileSize)
++            std::fprintf(stderr, "[mods] %s grows from %llu to %llu bytes\n", relativePath.c_str(),
++                         static_cast<unsigned long long>(fileSize), static_cast<unsigned long long>(*virtualSize));
++        g_state.overlays.emplace(hostKey, std::move(overlay));
++        return true;
++    }
++
++    bool read(const fs::path &hostPath, uint64_t offset, uint8_t *dst, size_t bytes, bool *ok)
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        if (g_state.overlays.empty())
++            return false;
++        const auto it = g_state.overlays.find(hostPath.string());
++        if (it == g_state.overlays.end())
++            return false;
++        std::memset(dst, 0, bytes);
++        // The game reads whole sectors, so a read can run past the virtual end: serve what exists, zeros after.
++        const uint64_t size = it->second->virtual_size();
++        const uint64_t avail = offset >= size ? 0 : std::min<uint64_t>(bytes, size - offset);
++        *ok = avail == 0 || it->second->read(offset, static_cast<uint32_t>(avail), dst);
++        return true;
++    }
++
++    void noteOpenedByName(const fs::path &hostPath, const fs::path &cdRoot, const char *route)
++    {
++        if (cdRoot.empty())
++            return;
++        std::error_code ec;
++        const fs::path rel = fs::relative(hostPath, cdRoot, ec);
++        if (ec || rel.empty() || rel.native().rfind("..", 0) == 0)
++            return;
++        std::lock_guard<std::mutex> lock(g_mutex);
++        scanLocked();
++        if (g_state.off || g_state.byArchive.find(archiveKey(rel.generic_string())) == g_state.byArchive.end())
++            return;
++        static std::map<std::string, bool> s_warned;
++        if (s_warned[rel.generic_string()])
++            return;
++        s_warned[rel.generic_string()] = true;
++        std::fprintf(stderr, "[mods] WARNING: %s was opened through %s, which the mod loader doesn't cover yet: its mods "
++                             "may not show (please report this)\n", rel.generic_string().c_str(), route);
++    }
++
++    void resetForTests()
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_state = State{};
++    }
++
++    size_t affectedArchivesForTests()
++    {
++        std::lock_guard<std::mutex> lock(g_mutex);
++        scanLocked();
++        return g_state.byArchive.size();
++    }
++}
+diff --git a/ps2xRuntime/src/lib/host/mod_loader.h b/ps2xRuntime/src/lib/host/mod_loader.h
+new file mode 100644
+index 0000000..a0f7dfb
+--- /dev/null
++++ b/ps2xRuntime/src/lib/host/mod_loader.h
+@@ -0,0 +1,37 @@
++// Beta 3 prep: the mod loader's runtime side. Serves replacement files for entries in the game's AFS archives through
++// b3mod::AfsOverlay, without changing the player's disc files.
++//
++// Mods folder: PS2X_MODS_DIR, else $XDG_DATA_HOME/budokai3-recomp/mods, else ~/.local/share/budokai3-recomp/mods.
++//   <mods>/enabled.txt            which mods are on, one folder name per line, in load order (later lines win).
++//                                 No file, or an empty one, means no mods. '#' starts a comment.
++//   <mods>/<mod>/mod.txt           name = ..., author = ..., version = ... (for the launcher; optional here)
++//   <mods>/<mod>/<archive path>/<entry>
++//       <archive path> is the archive's path on the disc, e.g. USR/DATA_CMN.AFS (folders as on the disc, any case).
++//       <entry> is the entry's name in the archive's name table (any case), or #<index> for archives without names
++//       (e.g. "#12" or "#12.bin": the 13th entry).
++// PS2X_MODS=off turns the mod loader off whatever enabled.txt says.
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <string>
++
++namespace mod_loader
++{
++    // Called when the game first looks up a disc file. relativePath: the file's path inside the disc folder ('/' or
++    // '\', any case). If any enabled mod replaces entries in it, builds the overlay and returns true with the size the
++    // game should see (the archive may grow when a replacement doesn't fit its slot).
++    bool prepareFile(const std::string &relativePath, const std::filesystem::path &hostPath, uint64_t fileSize,
++                     uint64_t *virtualSize);
++
++    // For every disc read: true if hostPath has an overlay (then 'ok' says whether the read succeeded).
++    bool read(const std::filesystem::path &hostPath, uint64_t offset, uint8_t *dst, size_t bytes, bool *ok);
++
++    // Diagnostic for the other ways a game can open a disc file (EE file I/O, IOP host files), which don't go through
++    // the overlay yet: logs once per archive if an enabled mod replaces entries in it, so the gap shows up in reports.
++    void noteOpenedByName(const std::filesystem::path &hostPath, const std::filesystem::path &cdRoot, const char *route);
++
++    // Testing: forget everything (mods folder is read again on the next prepareFile).
++    void resetForTests();
++    // Testing: how many disc archives the enabled mods replace entries in (reads the mods folder if not yet read).
++    size_t affectedArchivesForTests();
 +}
 diff --git a/ps2xRuntime/src/lib/host/quickmenu_combo.cpp b/ps2xRuntime/src/lib/host/quickmenu_combo.cpp
 new file mode 100644
@@ -4607,12 +5836,13 @@ index 0000000..f60f318
 +}  // namespace b3rumble
 diff --git a/ps2xRuntime/src/lib/player_settings.cpp b/ps2xRuntime/src/lib/player_settings.cpp
 new file mode 100644
-index 0000000..7f5f1f3
+index 0000000..03ea3fb
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/player_settings.cpp
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,251 @@
 +// Beta 2 prep: the player settings file. See player_settings.h.
 +#include "player_settings.h"
++#include "host/controls.h"
 +
 +#include <cctype>
 +#include <cstdio>
@@ -4625,7 +5855,9 @@ index 0000000..7f5f1f3
 +    {
 +        // Beta 1 keys first, unchanged. Graphics names match PCSX2's Pcsx2Config::GSOptions at our pinned commit
 +        // (d6579d87): FXAA, CASMode/CAS_Sharpness, ShadeBoost_* (u8, default 50 each). See gs_options.cpp.
-+        static const std::vector<Key> k = {
++        static const std::vector<Key> k = []
++        {
++        std::vector<Key> k = {
 +            {"widescreen", "PS2X_WIDESCREEN", "4:3", Kind::Choice, {"4:3", "16:10", "16:9", "auto"}},
 +            {"upscale", "PS2X_GS_UPSCALE", "1", Kind::Choice, {"1", "2", "3"}},
 +            {"fxaa", "PS2X_FXAA", "off", Kind::Choice, {"off", "on"}},
@@ -4639,12 +5871,53 @@ index 0000000..7f5f1f3
 +            {"sound_timing", "PS2X_AUDIO_SYNC", "steady", Kind::Choice, {"steady", "low_delay", "smooth200", "smooth150", "classic"}},
 +            {"rumble", "PS2X_RUMBLE", "on", Kind::Choice, {"on", "off"}},
 +            {"rumble_strength", "PS2X_RUMBLE_STRENGTH", "100", Kind::Range, {}, 0, 100},
++            {"texture_packs", "PS2X_TEXTURE_PACKS", "on", Kind::Choice, {"on", "off"}},
++            {"texture_dump", "PS2X_TEXTURE_DUMP", "off", Kind::Choice, {"off", "on"}},
++            {"keep_pitch", "PS2X_KEEP_PITCH", "off", Kind::Choice, {"off", "on"}},
 +        };
++        // Beta 3 (A5) controls: button_<name> (which PS2 button it gives) and keys_<name> (keyboard keys), one pair per
++        // PS2 button. Names and environment variables live as long as the program.
++        static std::vector<std::string> text;
++        const auto &b = controls::buttons();
++        text.reserve(b.size() * 4);
++        std::vector<const char *> names;
++        for (const auto &x : b)
++            names.push_back(x.name);
++        for (const auto &x : b)
++        {
++            std::string up = x.name;
++            for (char &c : up)
++                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
++            text.push_back(std::string("button_") + x.name);
++            const char *bn = text.back().c_str();
++            text.push_back("PS2X_BUTTON_" + up);
++            const char *be = text.back().c_str();
++            Key bk{bn, be, x.name, Kind::Choice, names};
++            bk.quiet = true;
++            k.push_back(bk);
++        }
++        for (const auto &x : b)
++        {
++            std::string up = x.name;
++            for (char &c : up)
++                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
++            text.push_back(std::string("keys_") + x.name);
++            const char *kn = text.back().c_str();
++            text.push_back("PS2X_KEYS_" + up);
++            const char *ke = text.back().c_str();
++            Key kk{kn, ke, x.defaultKeys, Kind::Keys, {}};
++            kk.quiet = true;
++            k.push_back(kk);
++        }
++        return k;
++        }();
 +        return k;
 +    }
 +
 +    bool valid(const Key &key, const std::string &value)
 +    {
++        if (key.kind == Kind::Keys)
++            return controls::validKeyList(value);
 +        if (key.kind == Kind::Choice)
 +        {
 +            for (const char *c : key.choices)
@@ -4674,6 +5947,8 @@ index 0000000..7f5f1f3
 +        {
 +            if (k.kind == Kind::Range)
 +                return "a number from " + std::to_string(k.min) + " to " + std::to_string(k.max);
++            if (k.kind == Kind::Keys)
++                return "\"none\" or up to 4 key names separated by spaces (e.g. x space)";
 +            std::string s;
 +            for (std::size_t i = 0; i < k.choices.size(); ++i)
 +                s += std::string(i ? (i + 1 == k.choices.size() ? " or " : ", ") : "") + k.choices[i];
@@ -4789,6 +6064,7 @@ index 0000000..7f5f1f3
 +
 +        const std::vector<Key> &k = keys();
 +        std::string summary;
++        int controlsChanged = 0;
 +        for (std::size_t i = 0; i < k.size(); ++i)
 +        {
 +            // Hand the value on: file values only where no launch option is set (overwrite 0), replacements of an invalid
@@ -4798,9 +6074,18 @@ index 0000000..7f5f1f3
 +            const char *env = std::getenv(k[i].env);
 +            if (env && *env && !valid(k[i], env))
 +                setenv(k[i].env, r[i].value.c_str(), 1);
-+            summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++            const bool isDefault = r[i].from == "default" ||
++                                   (k[i].kind == Kind::Keys ? controls::parseKeyList(r[i].value) == controls::parseKeyList(k[i].def)
++                                                            : r[i].value == k[i].def);
++            if (k[i].quiet && isDefault)
++                ; // Beta 3 controls: 32 keys; the summary shows only the changed ones
++            else
++                summary += std::string(i ? ", " : "") + k[i].name + " " + r[i].value + " (" + r[i].from + ")";
++            if (k[i].quiet && !isDefault)
++                ++controlsChanged;
 +            g_inUse.emplace_back(k[i].name, r[i].value);
 +        }
++        summary += controlsChanged ? ", controls changed (" + std::to_string(controlsChanged) + ")" : ", controls default";
 +        g_filePath = path;
 +        std::fprintf(stderr, "[settings] %s: %s; %s\n", path.c_str(),
 +                     path == "none" ? "settings file off (PS2X_SETTINGS=none)" : read ? "read" : "not found", summary.c_str());
@@ -4808,10 +6093,10 @@ index 0000000..7f5f1f3
 +}
 diff --git a/ps2xRuntime/src/lib/player_settings.h b/ps2xRuntime/src/lib/player_settings.h
 new file mode 100644
-index 0000000..76a6d1d
+index 0000000..e5fc2e9
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/player_settings.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +// Beta 2 prep: the player settings file (settings.txt), table-driven.
 +//
 +// Replaces the two-key table inside ps2ApplySettingsFile() (patches/all-runtime-changes.diff, Kernel/EeScheduler.cpp side)
@@ -4831,7 +6116,8 @@ index 0000000..76a6d1d
 +    enum class Kind
 +    {
 +        Choice, // one of a fixed list of words
-+        Range   // a whole number from min to max
++        Range,  // a whole number from min to max
++        Keys    // Beta 3: keyboard key names separated by spaces, or "none" (controls::validKeyList)
 +    };
 +
 +    struct Key
@@ -4842,6 +6128,7 @@ index 0000000..76a6d1d
 +        Kind kind;
 +        std::vector<const char *> choices; // Kind::Choice
 +        int min = 0, max = 0;              // Kind::Range
++        bool quiet = false;                // Beta 3 controls: only in the summary line when not the default
 +    };
 +
 +    // Every key the game program understands. Order is the order of the summary line.
@@ -4920,18 +6207,59 @@ index 0000000..251aa39
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
-index 70af41d..30bb472 100644
+index 70af41d..f022163 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,48 @@
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
 +#include <string>
++
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++#include "SoundTouch.h"
++#endif
++
++// Beta 3 (A2): the time-stretcher and its float buffers. Only the audio callback thread touches it.
++struct Spu2FrameRing::Stretcher
++{
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++    soundtouch::SoundTouch st;
++    std::vector<float> in, out;
++#endif
++};
++
++Spu2FrameRing::~Spu2FrameRing() = default;
++
++bool Spu2FrameRing::setKeepPitch(bool on)
++{
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++    if (!on)
++    {
++        m_stretch.reset();
++        return false;
++    }
++    auto s = std::make_unique<Stretcher>();
++    s->st.setSampleRate(48000u);
++    s->st.setChannels(2u);
++    // PCSX2's defaults for its TimeStretch sync (Host/AudioStreamTypes.h at our pinned d6579d87).
++    s->st.setSetting(SETTING_USE_QUICKSEEK, 0);
++    s->st.setSetting(SETTING_USE_AA_FILTER, 0);
++    s->st.setSetting(SETTING_SEQUENCE_MS, 30);
++    s->st.setSetting(SETTING_SEEKWINDOW_MS, 20);
++    s->st.setSetting(SETTING_OVERLAP_MS, 10);
++    s->st.setTempo(1.0);
++    m_stretch = std::move(s);
++    return true;
++#else
++    (void)on;
++    return false;
++#endif
++}
  
  Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size_t maxLatencyFrames, size_t targetLatencyFrames)
      : m_samples((capacityFrames + 1u) * 2u),
-@@ -19,6 +20,23 @@ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size
+@@ -19,6 +61,23 @@ Spu2FrameRing::Spu2FrameRing(size_t capacityFrames, size_t prebufferFrames, size
  {
  }
  
@@ -4955,7 +6283,7 @@ index 70af41d..30bb472 100644
  size_t Spu2FrameRing::available() const noexcept
  {
      const size_t write = m_writeIndex.load(std::memory_order_acquire);
-@@ -40,6 +58,8 @@ size_t Spu2FrameRing::push(const int16_t *samples, size_t frames)
+@@ -40,6 +99,8 @@ size_t Spu2FrameRing::push(const int16_t *samples, size_t frames)
          i += run;
      }
      m_writeIndex.store((write + count) % m_capacity, std::memory_order_release);
@@ -4964,11 +6292,48 @@ index 70af41d..30bb472 100644
      return count;
  }
  
-@@ -72,9 +92,23 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
-         constexpr double kMaxDeviation = 0.05;
-         const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
-                                  static_cast<double>(m_targetLatency);
+@@ -63,18 +124,14 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+         queued = m_maxLatency;
+     }
+ 
+-    // Playback rate: 1.0 within 10% of the target, otherwise up to 5% faster (queue long) or slower
+-    // (queue short). The rate only moves with the fill level, so steady producers converge quietly.
+-    double ratio = 1.0;
+-    if (m_targetLatency != 0u)
+-    {
+-        constexpr double kDeadBand = 0.1;
+-        constexpr double kMaxDeviation = 0.05;
+-        const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
+-                                 static_cast<double>(m_targetLatency);
 -        if (deviation > kDeadBand || deviation < -kDeadBand)
+-            ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
+-    }
++    if (m_stretch)
++        return popStretched(out, frames, read, queued);
++
++    const double ratio = catchUpRatio(queued);
++    if (ratio < m_rateLow.load(std::memory_order_relaxed))
++        m_rateLow.store(ratio, std::memory_order_relaxed);
++    if (ratio > m_rateHigh.load(std::memory_order_relaxed))
++        m_rateHigh.store(ratio, std::memory_order_relaxed);
+ 
+     size_t produced = 0u;
+     double phase = (ratio == 1.0) ? 0.0 : m_phase;
+@@ -111,6 +168,86 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+     return produced;
+ }
+ 
++// Playback rate: 1.0 within 10% of the target, otherwise up to 5% faster (queue long) or slower
++// (queue short). The rate only moves with the fill level, so steady producers converge quietly.
++double Spu2FrameRing::catchUpRatio(size_t queued) const noexcept
++{
++    double ratio = 1.0;
++    if (m_targetLatency != 0u)
++    {
++        constexpr double kDeadBand = 0.1;
++        constexpr double kMaxDeviation = 0.05;
++        const double deviation = (static_cast<double>(queued) - static_cast<double>(m_targetLatency)) /
++                                 static_cast<double>(m_targetLatency);
 +        if (m_twoStage)
 +        {
 +            const double a = std::fabs(deviation), sign = deviation < 0.0 ? -1.0 : 1.0;
@@ -4980,16 +6345,68 @@ index 70af41d..30bb472 100644
 +            }
 +        }
 +        else if (deviation > kDeadBand || deviation < -kDeadBand)
-             ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
-     }
++            ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
++    }
++    return ratio;
++}
++
++// Beta 3 (A2): the same catch-up, but speed changes keep the pitch. The control looks at everything queued, including what
++// SoundTouch holds, so the total delay stays at the target as before.
++size_t Spu2FrameRing::popStretched(int16_t *out, size_t frames, size_t read, size_t queued)
++{
++#if defined(PS2X_HAVE_SOUNDTOUCH)
++    Stretcher &s = *m_stretch;
++    const size_t held = s.st.numUnprocessedSamples() + s.st.numSamples();
++    const double ratio = catchUpRatio(queued + held);
 +    if (ratio < m_rateLow.load(std::memory_order_relaxed))
 +        m_rateLow.store(ratio, std::memory_order_relaxed);
 +    if (ratio > m_rateHigh.load(std::memory_order_relaxed))
 +        m_rateHigh.store(ratio, std::memory_order_relaxed);
- 
-     size_t produced = 0u;
-     double phase = (ratio == 1.0) ? 0.0 : m_phase;
-@@ -126,10 +160,12 @@ namespace
++    s.st.setTempo(ratio);
++
++    // Feed it from the ring in small steps until it has enough output (or the ring is empty).
++    constexpr size_t kStep = 256u;
++    if (s.in.size() < kStep * 2u)
++        s.in.resize(kStep * 2u);
++    size_t consumed = 0u;
++    while (s.st.numSamples() < frames && consumed < queued)
++    {
++        const size_t n = std::min(kStep, queued - consumed);
++        for (size_t i = 0; i < n; ++i)
++        {
++            const size_t index = (read + consumed + i) % m_capacity;
++            s.in[i * 2u] = static_cast<float>(m_samples[index * 2u]) * (1.0f / 32768.0f);
++            s.in[i * 2u + 1u] = static_cast<float>(m_samples[index * 2u + 1u]) * (1.0f / 32768.0f);
++        }
++        s.st.putSamples(s.in.data(), static_cast<unsigned int>(n));
++        consumed += n;
++    }
++    m_readIndex.store((read + consumed) % m_capacity, std::memory_order_release);
++
++    if (s.out.size() < frames * 2u)
++        s.out.resize(frames * 2u);
++    const size_t produced = s.st.receiveSamples(s.out.data(), static_cast<unsigned int>(frames));
++    for (size_t i = 0; i < produced * 2u; ++i)
++        out[i] = static_cast<int16_t>(std::lrint(std::clamp(s.out[i] * 32768.0f, -32768.0f, 32767.0f)));
++    if (produced < frames)
++    {
++        std::memset(out + produced * 2u, 0, (frames - produced) * 2u * sizeof(int16_t));
++        m_starving = true;
++        m_underruns.fetch_add(1u, std::memory_order_relaxed);
++    }
++    return produced;
++#else
++    (void)read;
++    (void)queued;
++    std::memset(out, 0, frames * 2u * sizeof(int16_t));
++    return 0u;
++#endif
++}
++
+ namespace
+ {
+     constexpr unsigned int kSpu2SampleRate = 48000u;
+@@ -126,10 +263,12 @@ namespace
      std::atomic<Spu2FrameRing *> g_activeRing{nullptr};
  
  #if !defined(PLATFORM_VITA)
@@ -5003,7 +6420,7 @@ index 70af41d..30bb472 100644
          {
              std::memset(buffer, 0, static_cast<size_t>(frames) * 2u * sizeof(int16_t));
              return;
-@@ -144,6 +180,29 @@ namespace
+@@ -144,6 +283,29 @@ namespace
      std::atomic<uint64_t> g_pushedFrames{0};
  }
  
@@ -5033,7 +6450,7 @@ index 70af41d..30bb472 100644
  uint64_t spu2AudioPushedFrames()
  {
      return g_pushedFrames.load(std::memory_order_relaxed);
-@@ -155,15 +214,73 @@ uint64_t spu2AudioUnderruns()
+@@ -155,15 +317,89 @@ uint64_t spu2AudioUnderruns()
      return ring ? ring->underruns() : 0u;
  }
  
@@ -5099,16 +6516,32 @@ index 70af41d..30bb472 100644
 +    }
 +}
 +
++namespace
++{
++    // Beta 3 (A2): PS2X_KEEP_PITCH (settings.txt "keep_pitch") = on: catch-up speed changes keep the music's pitch.
++    bool applyKeepPitch(Spu2FrameRing &ring)
++    {
++        const char *e = std::getenv("PS2X_KEEP_PITCH");
++        if (!e || std::strcmp(e, "on") != 0)
++            return false;
++        const bool on = ring.setKeepPitch(true);
++        std::fprintf(stderr, "[audio] keep pitch: %s\n", on ? "on (SoundTouch time-stretch, as PCSX2's TimeStretch)"
++                                                            : "asked for, but this build has no SoundTouch: speed changes shift the pitch");
++        return on;
++    }
++}
++
  struct Spu2AudioOutput::Impl
  {
 -    Spu2FrameRing ring{kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames};
 +    AudioSync sync = audioSyncFromEnv(); // declared before ring: members initialise in this order
 +    Spu2FrameRing ring{sync.ring, sync.prebuffer, sync.maxLatency, sync.target};
 +    bool twoStage = applyAudioSync(ring, sync);
++    bool keepPitch = applyKeepPitch(ring);
      bool started = false;
      bool unavailable = false;
  #if !defined(PLATFORM_VITA)
-@@ -185,9 +302,11 @@ struct Spu2AudioOutput::Impl
+@@ -185,9 +421,11 @@ struct Spu2AudioOutput::Impl
              return;
          }
          g_activeRing.store(&ring, std::memory_order_release);
@@ -5120,7 +6553,7 @@ index 70af41d..30bb472 100644
  #endif
      }
  
-@@ -196,6 +315,7 @@ struct Spu2AudioOutput::Impl
+@@ -196,6 +434,7 @@ struct Spu2AudioOutput::Impl
  #if !defined(PLATFORM_VITA)
          if (started)
          {
@@ -5129,10 +6562,10 @@ index 70af41d..30bb472 100644
              g_activeRing.store(nullptr, std::memory_order_release);
              UnloadAudioStream(stream);
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.h b/ps2xRuntime/src/lib/ps2_audio_stream.h
-index e6282b5..985506b 100644
+index e6282b5..027ddba 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.h
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.h
-@@ -26,6 +26,14 @@ public:
+@@ -26,17 +26,38 @@ public:
      // Returns the frames produced.
      size_t pop(int16_t *out, size_t frames);
  
@@ -5143,11 +6576,25 @@ index e6282b5..985506b 100644
 +    void setTwoStageCatchUp(bool fillFirst, double deadBand, double gentleDev, double knee, double strongDev) noexcept;
 +    // Lowest and highest playback speed used since the last call (1.0 = normal), for the perf log. Resets on read.
 +    void takeRateExtremes(double *lowest, double *highest) noexcept;
++    // Beta 3 (A2): keep the music's pitch while catching up. Playback speed changes go through SoundTouch's time-stretch
++    // (as PCSX2's "TimeStretch" sync does) instead of the resampler, so the tune keeps its key. Call before playing.
++    // Returns false (and changes nothing) in a build without SoundTouch.
++    bool setKeepPitch(bool on);
++    [[nodiscard]] bool keepPitch() const noexcept { return m_stretch != nullptr; }
++    ~Spu2FrameRing();
 +
      [[nodiscard]] size_t available() const noexcept;
      [[nodiscard]] uint64_t underruns() const noexcept { return m_underruns.load(std::memory_order_relaxed); }
      [[nodiscard]] uint64_t latencyDroppedFrames() const noexcept { return m_latencyDroppedFrames.load(std::memory_order_relaxed); }
-@@ -37,6 +45,9 @@ private:
+ 
+ private:
++    size_t popStretched(int16_t *out, size_t frames, size_t read, size_t queued);
++    double catchUpRatio(size_t queued) const noexcept;
++    struct Stretcher;
++    std::unique_ptr<Stretcher> m_stretch;
+     std::vector<int16_t> m_samples;
+     size_t m_capacity;
+     size_t m_prebuffer;
      size_t m_maxLatency;
      size_t m_targetLatency;
      double m_phase = 0.0; // fractional read position for resampling
@@ -5157,7 +6604,7 @@ index e6282b5..985506b 100644
      std::atomic<size_t> m_readIndex{0};
      std::atomic<size_t> m_writeIndex{0};
      bool m_starving = true;
-@@ -49,6 +60,15 @@ private:
+@@ -49,6 +70,15 @@ private:
  uint64_t spu2AudioPushedFrames();
  uint64_t spu2AudioUnderruns();
  uint64_t spu2AudioLatencyDroppedFrames();
@@ -5174,10 +6621,15 @@ index e6282b5..985506b 100644
  // Plays SPU2 output through the host audio device.
  class Spu2AudioOutput
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
-index 113b1b2..f467699 100644
+index 113b1b2..7fe15a5 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
 +++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
-@@ -16,6 +16,7 @@
+@@ -1,3 +1,4 @@
++#include "host/mod_loader.h"
+ #include "ps2_iop_host.h"
+ 
+ #include "ps2_runtime.h"
+@@ -16,6 +17,7 @@
  
  #if !defined(_WIN32)
  #include <sys/types.h>
@@ -5185,7 +6637,7 @@ index 113b1b2..f467699 100644
  #endif
  
  PS2IopHostAdapter::CallScope::CallScope(PS2IopHostAdapter &owner, R5900Context *context, uint8_t *rdram)
-@@ -162,6 +163,7 @@ bool PS2IopHostAdapter::writeGuest(uint32_t address, const void *source, size_t
+@@ -162,6 +164,7 @@ bool PS2IopHostAdapter::writeGuest(uint32_t address, const void *source, size_t
      {
          uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
          ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::writeGuest", nullptr);
@@ -5193,7 +6645,7 @@ index 113b1b2..f467699 100644
          std::memcpy(destination, source, size);
      }
      return true;
-@@ -178,6 +180,7 @@ bool PS2IopHostAdapter::zeroGuest(uint32_t address, size_t size)
+@@ -178,6 +181,7 @@ bool PS2IopHostAdapter::zeroGuest(uint32_t address, size_t size)
      {
          uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
          ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::zeroGuest", nullptr);
@@ -5201,6 +6653,14 @@ index 113b1b2..f467699 100644
          std::memset(destination, 0, size);
      }
      return true;
+@@ -309,6 +313,7 @@ uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
+     }
+ 
+     const std::filesystem::path hostPath{std::string(path)};
++    mod_loader::noteOpenedByName(hostPath, PS2Runtime::getIoPaths().cdRoot, "IOP file I/O"); // Beta 3 diagnostic
+ #if defined(_WIN32)
+     std::FILE *stream = ::_wfopen(hostPath.c_str(), L"rb");
+ #else
 diff --git a/ps2xRuntime/src/lib/ps2_iop_transport.h b/ps2xRuntime/src/lib/ps2_iop_transport.h
 index 6bd1835..f7a3641 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_transport.h
@@ -6171,10 +7631,17 @@ index 0535620..4a65673 100644
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
-index 8590f14..e3ba237 100644
+index 8590f14..6261a84 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
-@@ -25,24 +25,377 @@ namespace
+@@ -1,5 +1,6 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
++#include "host/controls.h"
+ #include <cstring>
+ 
+ namespace
+@@ -25,24 +26,355 @@ namespace
      constexpr uint16_t PAD_L2 = 0x0100u;
  }
  
@@ -6201,27 +7668,8 @@ index 8590f14..e3ba237 100644
 -    data[2] = 0xFF;
 -    data[3] = 0xFF;
 -    data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
-+    uint16_t hostKeyToPadMask(int key)
-+    {
-+        switch (key)
-+        {
-+        case KEY_UP: case KEY_W: return PAD_UP;
-+        case KEY_DOWN: case KEY_S: return PAD_DOWN;
-+        case KEY_LEFT: case KEY_A: return PAD_LEFT;
-+        case KEY_RIGHT: case KEY_D: return PAD_RIGHT;
-+        case KEY_X: case KEY_SPACE: return PAD_CROSS;
-+        case KEY_C: case KEY_ESCAPE: return PAD_CIRCLE;
-+        case KEY_Z: case KEY_KP_0: return PAD_SQUARE;
-+        case KEY_V: case KEY_KP_1: return PAD_TRIANGLE;
-+        case KEY_Q: return PAD_L1;
-+        case KEY_E: return PAD_R1;
-+        case KEY_LEFT_SHIFT: return PAD_L2;
-+        case KEY_RIGHT_SHIFT: return PAD_R2;
-+        case KEY_ENTER: case KEY_KP_ENTER: return PAD_START;
-+        case KEY_TAB: return PAD_SELECT;
-+        default: return 0u;
-+        }
-+    }
++    // Beta 3 (A5): the keyboard layout comes from settings.txt (keys_<button>); the defaults are the keys used before.
++    uint16_t hostKeyToPadMask(int key) { return controls::padMaskForKey(key); }
 +}
 +
 +// ---- Steam Deck controller, read directly (2026-12-20) ----------------------------------------------------------
@@ -6276,7 +7724,7 @@ index 8590f14..e3ba237 100644
 +        return std::chrono::duration_cast<std::chrono::milliseconds>(
 +                   std::chrono::steady_clock::now().time_since_epoch()).count();
 +    }
- 
++
 +    // Round dead zone of 12%, then scaled so that 95% of the travel is full deflection.
 +    void stick(int rawX, int rawY, uint8_t &outX, uint8_t &outY)
 +    {
@@ -6292,7 +7740,7 @@ index 8590f14..e3ba237 100644
 +        outX = toByte(x * scale);
 +        outY = toByte(y * scale);
 +    }
-+
+ 
 +    // Deck state report (type 9, 64 bytes); bit positions as in Linux's hid-steam driver.
 +    State parse(const uint8_t *r)
 +    {
@@ -6549,11 +7997,8 @@ index 8590f14..e3ba237 100644
 +            deckpad::stick(axis(GAMEPAD_AXIS_LEFT_X), -axis(GAMEPAD_AXIS_LEFT_Y), data[6], data[7]);
 +            deckpad::stick(axis(GAMEPAD_AXIS_RIGHT_X), -axis(GAMEPAD_AXIS_RIGHT_Y), data[4], data[5]);
 +        }
-+        static constexpr int kKeys[] = {KEY_UP, KEY_W, KEY_DOWN, KEY_S, KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D, KEY_X, KEY_SPACE,
-+            KEY_C, KEY_ESCAPE, KEY_Z, KEY_KP_0, KEY_V, KEY_KP_1, KEY_Q, KEY_E, KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_ENTER,
-+            KEY_KP_ENTER, KEY_TAB};
-+        for (const int key : kKeys)
-+            if (deckpad::keyDown(key))
++        for (const int key : controls::allBoundKeys())
++            if (key > 0 && key < 512 && deckpad::keyDown(key))
 +                clearBit(hostKeyToPadMask(key));
 +    }
 +    else
@@ -6561,8 +8006,41 @@ index 8590f14..e3ba237 100644
      if (useGamepad)
      {
          if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
-@@ -119,6 +472,70 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
-             clearBit(PAD_SELECT);
+@@ -89,36 +421,77 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+     }
+     else
+     {
+-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+-            clearBit(PAD_UP);
+-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
+-            clearBit(PAD_DOWN);
+-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
+-            clearBit(PAD_LEFT);
+-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
+-            clearBit(PAD_RIGHT);
+-        if (IsKeyDown(KEY_X) || IsKeyDown(KEY_SPACE))
+-            clearBit(PAD_CROSS);
+-        if (IsKeyDown(KEY_C) || IsKeyDown(KEY_ESCAPE))
+-            clearBit(PAD_CIRCLE);
+-        if (IsKeyDown(KEY_Z) || IsKeyDown(KEY_KP_0))
+-            clearBit(PAD_SQUARE);
+-        if (IsKeyDown(KEY_V) || IsKeyDown(KEY_KP_1))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsKeyDown(KEY_Q))
+-            clearBit(PAD_L1);
+-        if (IsKeyDown(KEY_E))
+-            clearBit(PAD_R1);
+-        if (IsKeyDown(KEY_LEFT_SHIFT))
+-            clearBit(PAD_L2);
+-        if (IsKeyDown(KEY_RIGHT_SHIFT))
+-            clearBit(PAD_R2);
+-        if (IsKeyDown(KEY_ENTER))
+-            clearBit(PAD_START);
+-        if (IsKeyDown(KEY_TAB))
+-            clearBit(PAD_SELECT);
++        for (const int key : controls::allBoundKeys())
++            if (IsKeyDown(key))
++                clearBit(hostKeyToPadMask(key));
      }
  
 +    return btns;
@@ -6628,15 +8106,22 @@ index 8590f14..e3ba237 100644
 +
 +    // Beta 2 quick menu: hold Select or press Select+Start opens it; a quick tap of Select still reaches the game.
 +    btns = static_cast<uint16_t>(~quickmenu::filterGameButtons(static_cast<uint16_t>(~btns)));
++    // Beta 3 (A5): button swap from settings.txt, after the quick menu has seen the real buttons.
++    btns = static_cast<uint16_t>(~controls::remap(controls::activeTable(), static_cast<uint16_t>(~btns)));
 +
      data[2] = static_cast<uint8_t>(btns & 0xFF);
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..0d803bb 100644
+index e60e0ba..faf735d 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -28,8 +28,33 @@
+@@ -1,3 +1,4 @@
++#include "host/dip_recorder.h"
+ #include "ps2_runtime.h"
+ #include "ps2_log.h"
+ #include "ps2_stubs.h"
+@@ -28,8 +29,33 @@
  #include <cstdio>
  #include <cstdlib>
  #include <thread>
@@ -6670,7 +8155,7 @@ index e60e0ba..0d803bb 100644
  
  namespace ps2_stubs
  {
-@@ -377,6 +402,23 @@ namespace
+@@ -377,6 +403,23 @@ namespace
      }
  }
  
@@ -6694,7 +8179,7 @@ index e60e0ba..0d803bb 100644
  static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-@@ -459,13 +501,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -459,13 +502,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -6712,7 +8197,7 @@ index e60e0ba..0d803bb 100644
          Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
-@@ -477,6 +522,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -477,6 +523,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          return;
      }
  
@@ -6731,7 +8216,7 @@ index e60e0ba..0d803bb 100644
      if (s_perfLog && needsLatch && !s_scratch.empty() && width != 0u && height != 0u)
      {
          bool allBlack = true;
-@@ -605,6 +662,7 @@ void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
+@@ -605,6 +663,7 @@ void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
  
  PS2Runtime::~PS2Runtime()
  {
@@ -6739,7 +8224,15 @@ index e60e0ba..0d803bb 100644
      try
      {
          requestStop();
-@@ -752,42 +810,121 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -691,6 +750,7 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
+ 
+ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
+ {
++    const dips::Scope iop(dips::Iop); // Beta 3 dip recorder
+     m_iopSubsystem->runEeCycles(eeCycles);
+ }
+ 
+@@ -752,42 +812,121 @@ bool PS2Runtime::syncCoreSubsystems()
      m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
                                      { m_gs.processGIFPacket(data, size); });
      m_memory.setGifArbiter(&m_gifArbiter);
@@ -6879,7 +8372,7 @@ index e60e0ba..0d803bb 100644
      resetIop();
      m_vu0.reset();
      m_vu1.reset();
-@@ -797,6 +934,16 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -797,6 +936,16 @@ bool PS2Runtime::syncCoreSubsystems()
      return true;
  }
  
@@ -6896,7 +8389,7 @@ index e60e0ba..0d803bb 100644
  bool PS2Runtime::initialize(const char *title)
  {
      try
-@@ -815,9 +962,34 @@ bool PS2Runtime::initialize(const char *title)
+@@ -815,9 +964,34 @@ bool PS2Runtime::initialize(const char *title)
  #if defined(PLATFORM_VITA)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
@@ -6932,7 +8425,7 @@ index e60e0ba..0d803bb 100644
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
  #endif
          SetTargetFPS(60);
-@@ -1006,6 +1178,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1006,6 +1180,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          if (!scratch)
          {
              maxLoadedRdramEnd = std::max(maxLoadedRdramEnd, static_cast<uint32_t>(segmentMemEnd));
@@ -6944,7 +8437,34 @@ index e60e0ba..0d803bb 100644
          }
  
          if (ph.flags & 0x1u) // PF_X
-@@ -1431,6 +1608,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1149,6 +1328,26 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+         paths.mcRoot = paths.elfDirectory / "mc0";
+     }
+ 
++    // Beta 3 "game files": the disc files may be on another drive (an SD card). run.sh passes their folder in
++    // PS2X_DISC_DIR. Only disc reads move there: the memory cards (mc0, mc1) stay next to the program's copy of
++    // SLUS_209.98, on internal storage. A missing folder keeps the normal place, so the error is the usual one.
++    if (const char *disc = std::getenv("PS2X_DISC_DIR"); disc != nullptr && *disc != '\0')
++    {
++        const std::filesystem::path dir = normalizeAbsolutePath(std::filesystem::path(disc));
++        std::error_code ec;
++        if (std::filesystem::is_directory(dir, ec))
++        {
++            paths.cdRoot = dir;
++            std::fprintf(stderr, "[disc] reading the disc files from %s (saves stay in %s)\n",
++                         dir.string().c_str(), paths.mcRoot.string().c_str());
++        }
++        else
++        {
++            std::fprintf(stderr, "[disc] PS2X_DISC_DIR=%s is not a folder: reading the disc files from %s\n",
++                         disc, paths.cdRoot.string().c_str());
++        }
++    }
++
+     setIoPaths(paths);
+ }
+ 
+@@ -1431,6 +1630,148 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -7093,7 +8613,7 @@ index e60e0ba..0d803bb 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1447,6 +1766,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1447,6 +1788,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -7101,7 +8621,7 @@ index e60e0ba..0d803bb 100644
          return false;
      }
  
-@@ -1485,7 +1805,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,7 +1827,12 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -7114,7 +8634,7 @@ index e60e0ba..0d803bb 100644
  
      if (isStopRequested() || ctx->pc == 0u)
      {
-@@ -1494,6 +1819,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1494,6 +1841,22 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (ctx->pc == entryPc)
      {
@@ -7137,7 +8657,7 @@ index e60e0ba..0d803bb 100644
          ctx->pc = fallthroughPc;
      }
  
-@@ -2117,10 +2458,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2117,10 +2480,43 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
          return;
      }
      m_asyncCallbackStackTop = base & ~(kGuestHeapDefaultAlignment - 1u);
@@ -7181,7 +8701,7 @@ index e60e0ba..0d803bb 100644
      try
      {
          return m_memory.read8(vaddr);
-@@ -2134,6 +2508,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2134,6 +2530,12 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -7194,7 +8714,7 @@ index e60e0ba..0d803bb 100644
      try
      {
          return m_memory.read16(vaddr);
-@@ -2145,10 +2525,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2145,10 +2547,93 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
      }
  }
  
@@ -7288,7 +8808,7 @@ index e60e0ba..0d803bb 100644
          return m_memory.read32(vaddr);
      }
      catch (const std::exception &)
-@@ -2160,6 +2623,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2160,6 +2645,12 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -7301,7 +8821,7 @@ index e60e0ba..0d803bb 100644
      try
      {
          return m_memory.read64(vaddr);
-@@ -2173,6 +2642,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2173,6 +2664,12 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -7314,7 +8834,7 @@ index e60e0ba..0d803bb 100644
      try
      {
          return m_memory.read128(vaddr);
-@@ -2186,6 +2661,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2186,6 +2683,11 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
  {
@@ -7326,7 +8846,7 @@ index e60e0ba..0d803bb 100644
      ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
      try
      {
-@@ -2199,6 +2679,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
+@@ -2199,6 +2701,11 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
  
  void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
  {
@@ -7338,7 +8858,7 @@ index e60e0ba..0d803bb 100644
      ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
      try
      {
-@@ -2210,9 +2695,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2210,9 +2717,21 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
      }
  }
  
@@ -7360,7 +8880,7 @@ index e60e0ba..0d803bb 100644
      try
      {
          m_memory.write32(vaddr, value);
-@@ -2226,7 +2723,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2226,7 +2745,17 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
  {
@@ -7378,7 +8898,7 @@ index e60e0ba..0d803bb 100644
      try
      {
          m_memory.write64(vaddr, value);
-@@ -2239,6 +2746,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2239,6 +2768,11 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
  {
@@ -7390,7 +8910,7 @@ index e60e0ba..0d803bb 100644
      alignas(16) uint64_t _parts[2];
      _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
      ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
-@@ -2286,6 +2798,38 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+@@ -2286,6 +2820,38 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
      drainCompletedDmacHandlers(rdram);
  }
  
@@ -7429,7 +8949,7 @@ index e60e0ba..0d803bb 100644
  void PS2Runtime::requestStop()
  {
      m_stopRequested.store(true, std::memory_order_relaxed);
-@@ -2317,7 +2861,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2883,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -7443,7 +8963,7 @@ index e60e0ba..0d803bb 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2445,8 +2994,100 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2445,8 +3016,100 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -7544,7 +9064,7 @@ index e60e0ba..0d803bb 100644
      m_stopRequested.store(false, std::memory_order_relaxed);
      ps2_stubs::resetSifState();
      resetIop();
-@@ -2482,6 +3123,7 @@ void PS2Runtime::run()
+@@ -2482,6 +3145,7 @@ void PS2Runtime::run()
              m_gs.setRasterBackend(std::move(backend));
          }
      }
@@ -7552,7 +9072,7 @@ index e60e0ba..0d803bb 100644
  
      std::thread gameThread([&]()
                             {
-@@ -2539,6 +3181,122 @@ void PS2Runtime::run()
+@@ -2539,6 +3203,122 @@ void PS2Runtime::run()
  
              }
          });
@@ -7675,7 +9195,7 @@ index e60e0ba..0d803bb 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2549,8 +3307,23 @@ void PS2Runtime::run()
+@@ -2549,8 +3329,23 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());
@@ -7701,7 +9221,7 @@ index e60e0ba..0d803bb 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2563,8 +3336,18 @@ void PS2Runtime::run()
+@@ -2563,8 +3358,19 @@ void PS2Runtime::run()
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
          }
@@ -7710,6 +9230,7 @@ index e60e0ba..0d803bb 100644
 +        ps2PadLatchHostInput();
 +        host_rumble::pump(); // Beta 2: vibration
 +        pauseSelfTest(*this); // Beta 2: PS2X_PAUSE_TEST (testing only)
++        dips::frame(eeScheduler().currentVSyncTick(), spu2AudioUnderruns()); // Beta 3: PS2X_DIP_RECORDER
  
 +        if (ps2WarmupSeconds() > 0.0 && GetTime() >= ps2WarmupSeconds())
 +        {
@@ -7720,7 +9241,7 @@ index e60e0ba..0d803bb 100644
          if (WindowShouldClose())
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
-@@ -2578,6 +3361,7 @@ void PS2Runtime::run()
+@@ -2578,6 +3384,7 @@ void PS2Runtime::run()
      {
          gameThread.join();
      }
@@ -7728,6 +9249,23 @@ index e60e0ba..0d803bb 100644
  
      if (m_debugUiInitialized && m_debugUiShutdownCallback)
      {
+diff --git a/ps2xRuntime/src/lib/ps2_vfs.cpp b/ps2xRuntime/src/lib/ps2_vfs.cpp
+index aff25e6..5d18633 100644
+--- a/ps2xRuntime/src/lib/ps2_vfs.cpp
++++ b/ps2xRuntime/src/lib/ps2_vfs.cpp
+@@ -1,3 +1,4 @@
++#include "host/mod_loader.h"
+ #include "runtime/ps2_vfs.h"
+ 
+ #include "runtime/ps2_memory.h"
+@@ -176,6 +177,7 @@ int32_t PS2Vfs::open(std::string_view path, uint32_t flags, const PS2VfsMounts &
+         std::filesystem::path hostPath;
+         if (!resolveHostPath(path, mounts, hostPath))
+             return -1;
++        mod_loader::noteOpenedByName(hostPath, mounts.cdRoot, "EE file I/O"); // Beta 3 mod loader diagnostic
+ 
+         std::error_code existsError;
+         const bool exists = std::filesystem::exists(hostPath, existsError);
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index a3280a8..8d3715d 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
@@ -8199,10 +9737,10 @@ index a3280a8..8d3715d 100644
                  uint32_t srcIndex = 0u;
 diff --git a/ps2xRuntime/src/lib/ps2_vu1_thread_ring.h b/ps2xRuntime/src/lib/ps2_vu1_thread_ring.h
 new file mode 100644
-index 0000000..a93a745
+index 0000000..3371d42
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_vu1_thread_ring.h
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,167 @@
 +// Single-producer / single-consumer byte ring for the VU1 thread (plan step f, mtvu-design.md section 9.j).
 +// Private to the runtime library (not under include/). Entries: 16-byte header {payload bytes, type} + payload,
 +// padded to 16 bytes. An entry never wraps: if it does not fit before the end, a wrap marker fills the rest.
@@ -8212,6 +9750,7 @@ index 0000000..a93a745
 +// producer side (no guest code runs in between: section 9.h).
 +#pragma once
 +
++#include "host/dip_recorder.h"
 +#include <atomic>
 +#include <cstddef>
 +#include <cstdint>
@@ -8280,6 +9819,9 @@ index 0000000..a93a745
 +        {
 +            const uint64_t w = m_write.load(std::memory_order_acquire);
 +            uint64_t r = m_read.load(std::memory_order_acquire);
++            if (r == w)
++                return;
++            const dips::Scope waitVu1(dips::EeWaitVu1); // Beta 3 dip recorder: the game waits for the VU1 thread
 +            for (uint32_t i = 0; r != w && i < m_spin; ++i)
 +            {
 +                PS2X_RING_PAUSE();
@@ -8342,6 +9884,9 @@ index 0000000..a93a745
 +        {
 +            // need m_read >= end - size
 +            uint64_t r = m_read.load(std::memory_order_acquire);
++            if (end - r <= m_size)
++                return;
++            const dips::Scope waitVu1(dips::EeWaitVu1); // Beta 3 dip recorder: the VU1 ring is full
 +            for (uint32_t i = 0; end - r > m_size && i < m_spin; ++i)
 +            {
 +                PS2X_RING_PAUSE();
@@ -15592,19 +17137,147 @@ index 0000000..ed958e4
 +};
 +} // namespace vu1aot
 diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
-index d632faa..bd00e67 100644
+index d632faa..aae6984 100644
 --- a/ps2xTest/CMakeLists.txt
 +++ b/ps2xTest/CMakeLists.txt
-@@ -27,6 +27,7 @@ add_library(ps2_test_lib STATIC
+@@ -25,8 +25,10 @@ add_library(ps2_test_lib STATIC
+     src/r5900_decoder_tests.cpp
+     src/elf_analyzer_tests.cpp
      src/pad_input_tests.cpp
++    src/controls_tests.cpp
      src/ps2_runtime_io_tests.cpp
      src/ps2_runtime_kernel_tests.cpp
 +    src/ps2_pause_tests.cpp
      src/ps2_runtime_interrupt_tests.cpp
      src/ps2_memory_tests.cpp
      src/ps2_vu1_tests.cpp
+diff --git a/ps2xTest/include/MiniTest.h b/ps2xTest/include/MiniTest.h
+index 9fc510b..e3ce09f 100644
+--- a/ps2xTest/include/MiniTest.h
++++ b/ps2xTest/include/MiniTest.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstdlib>
+ #include <functional>
+ #include <string>
+ #include <vector>
+@@ -112,6 +113,9 @@ private:
+ public:
+     static void Case(const std::string& caseName, const TestCaseCallback& fn)
+     {
++        // Beta 3: PS2X_TEST_SUITE=<name> runs that suite alone (to repeat one quickly, e.g. a timing-sensitive one).
++        if (const char* only = std::getenv("PS2X_TEST_SUITE"); only && *only && caseName != only)
++            return;
+         m_cases[caseName] = fn;
+     }
+ 
+diff --git a/ps2xTest/src/controls_tests.cpp b/ps2xTest/src/controls_tests.cpp
+new file mode 100644
+index 0000000..6bd95ef
+--- /dev/null
++++ b/ps2xTest/src/controls_tests.cpp
+@@ -0,0 +1,99 @@
++// Beta 3 (A5): button remapping and keyboard layout.
++#include "MiniTest.h"
++#include "host/controls.h"
++#include "player_settings.h"
++#include "raylib.h"
++
++#include <map>
++#include <string>
++
++void register_controls_tests()
++{
++    MiniTest::Case("Beta3Controls", [](TestCase &tc)
++    {
++        tc.Run("no settings: every button gives itself", [](TestCase &t)
++        {
++            const auto id = controls::identity();
++            t.IsFalse(controls::anySwapped(id), "identity is not a swap");
++            for (const auto &b : controls::buttons())
++                t.Equals(static_cast<int>(controls::remap(id, b.mask)), static_cast<int>(b.mask), std::string("button ") + b.name);
++            t.Equals(static_cast<int>(controls::remap(id, 0x4000u | 0x0010u)), static_cast<int>(0x4000u | 0x0010u), "two at once");
++            t.Equals(static_cast<int>(controls::remap(id, 0u)), 0, "nothing pressed");
++        });
++
++        tc.Run("a swap moves buttons both ways; two buttons may give the same one", [](TestCase &t)
++        {
++            const std::map<std::string, std::string> file = {{"cross", "square"}, {"square", "cross"}, {"l2", "r1"}, {"bogus", "x"}};
++            const auto tab = controls::tableFrom([&](const char *n) { auto it = file.find(n); return it == file.end() ? std::string() : it->second; });
++            t.IsTrue(controls::anySwapped(tab), "swapped");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x4000u)), 0x8000, "Cross gives Square");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x8000u)), 0x4000, "Square gives Cross");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0100u)), 0x0800, "L2 gives R1");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0800u)), 0x0800, "R1 still gives R1");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0100u | 0x0800u)), 0x0800, "L2 and R1 together: R1 once");
++            t.Equals(static_cast<int>(controls::remap(tab, 0x0001u)), 0x0001, "Select untouched");
++            const auto bad = controls::tableFrom([](const char *) { return std::string("not-a-button"); });
++            t.IsFalse(controls::anySwapped(bad), "unknown names change nothing");
++        });
++
++        tc.Run("default keyboard layout is the Beta 1/2 one", [](TestCase &t)
++        {
++            // The keys and buttons hostKeyToPadMask() had before Beta 3.
++            const std::pair<int, int> old[] = {
++                {KEY_UP, 0x0010}, {KEY_W, 0x0010}, {KEY_DOWN, 0x0040}, {KEY_S, 0x0040}, {KEY_LEFT, 0x0080}, {KEY_A, 0x0080},
++                {KEY_RIGHT, 0x0020}, {KEY_D, 0x0020}, {KEY_X, 0x4000}, {KEY_SPACE, 0x4000}, {KEY_C, 0x2000},
++                {KEY_ESCAPE, 0x2000}, {KEY_Z, 0x8000}, {KEY_KP_0, 0x8000}, {KEY_V, 0x1000}, {KEY_KP_1, 0x1000},
++                {KEY_Q, 0x0400}, {KEY_E, 0x0800}, {KEY_LEFT_SHIFT, 0x0100}, {KEY_RIGHT_SHIFT, 0x0200}, {KEY_ENTER, 0x0008},
++                {KEY_KP_ENTER, 0x0008}, {KEY_TAB, 0x0001}};
++            for (const auto &[key, mask] : old)
++            {
++                std::vector<int> ks;
++                uint16_t m = 0;
++                for (const auto &b : controls::buttons())
++                    for (int c : controls::parseKeyList(b.defaultKeys))
++                        if (c == key)
++                            m |= b.mask;
++                t.Equals(static_cast<int>(m), mask, "key " + controls::keyName(key));
++            }
++            int bound = 0;
++            for (const auto &b : controls::buttons())
++                bound += static_cast<int>(controls::parseKeyList(b.defaultKeys).size());
++            t.Equals(bound, 23, "no extra keys by default");
++        });
++
++        tc.Run("key lists: names, none, limits", [](TestCase &t)
++        {
++            t.IsTrue(controls::validKeyList("x space"), "two keys");
++            t.IsTrue(controls::validKeyList("  J  "), "case and spaces");
++            t.IsTrue(controls::validKeyList("none"), "none");
++            t.IsTrue(controls::validKeyList("kp_enter left_control f12 grave"), "four keys");
++            t.IsFalse(controls::validKeyList("a b c d e"), "five keys is too many");
++            t.IsFalse(controls::validKeyList(""), "empty");
++            t.IsFalse(controls::validKeyList("x banana"), "unknown name");
++            t.IsFalse(controls::validKeyList("none x"), "none with keys");
++            t.Equals(static_cast<int>(controls::parseKeyList("J j k").size()), 2, "duplicates once");
++            t.Equals(controls::parseKeyList("J")[0], KEY_J, "J");
++            t.IsTrue(controls::parseKeyList("none").empty(), "none = no keys");
++            t.Equals(controls::keyName(KEY_KP_ENTER), std::string("kp_enter"), "name back");
++        });
++
++        tc.Run("settings.txt understands the controls keys", [](TestCase &t)
++        {
++            const auto p = player_settings::parse("button_cross = square\nkeys_cross = j\nkeys_l3 = none\nbutton_start = banana\nkeys_r3 = x y z w v\n", "settings.txt");
++            const auto &k = player_settings::keys();
++            std::map<std::string, std::string> got;
++            for (std::size_t i = 0; i < k.size(); ++i)
++                got[k[i].name] = p.fileValue[i];
++            t.Equals(got["button_cross"], std::string("square"), "button_cross");
++            t.Equals(got["keys_cross"], std::string("j"), "keys_cross");
++            t.Equals(got["keys_l3"], std::string("none"), "keys_l3");
++            t.Equals(got["button_start"], std::string(), "invalid button name ignored");
++            t.Equals(got["keys_r3"], std::string(), "too many keys ignored");
++            t.Equals(static_cast<int>(p.messages.size()), 2, "two messages");
++            int controlsKeys = 0;
++            for (const auto &key : k)
++                controlsKeys += key.quiet ? 1 : 0;
++            t.Equals(controlsKeys, 32, "16 buttons x (swap + keys)");
++        });
++    });
++}
 diff --git a/ps2xTest/src/main.cpp b/ps2xTest/src/main.cpp
-index 5274e0c..8290e32 100644
+index 5274e0c..eff29ff 100644
 --- a/ps2xTest/src/main.cpp
 +++ b/ps2xTest/src/main.cpp
 @@ -8,6 +8,7 @@ void register_elf_analyzer_tests();
@@ -15615,7 +17288,15 @@ index 5274e0c..8290e32 100644
  void register_ps2_runtime_interrupt_tests();
  void register_ps2_memory_tests();
  void register_ps2_vu1_tests();
-@@ -32,6 +33,7 @@ int main()
+@@ -20,6 +21,7 @@ void register_ps2_recompiler_tests();
+ void register_ps2_runtime_expansion_tests();
+ void register_ps2_float_semantics_tests();
+ void register_ps2_audio_stream_tests();
++void register_controls_tests();
+ void reset_ps2_test_function_table();
+ 
+ int main()
+@@ -32,6 +34,7 @@ int main()
      register_pad_input_tests();
      register_ps2_runtime_io_tests();
      register_ps2_runtime_kernel_tests();
@@ -15623,6 +17304,173 @@ index 5274e0c..8290e32 100644
      register_ps2_runtime_interrupt_tests();
      register_ps2_memory_tests();
      register_ps2_vu1_tests();
+@@ -44,6 +47,7 @@ int main()
+     register_ps2_runtime_expansion_tests();
+     register_ps2_float_semantics_tests();
+     register_ps2_audio_stream_tests();
++    register_controls_tests();
+     int res = MiniTest::Run();
+     std::cout.flush();
+     std::cerr.flush();
+diff --git a/ps2xTest/src/ps2_audio_stream_tests.cpp b/ps2xTest/src/ps2_audio_stream_tests.cpp
+index b9fe8fa..e7f760e 100644
+--- a/ps2xTest/src/ps2_audio_stream_tests.cpp
++++ b/ps2xTest/src/ps2_audio_stream_tests.cpp
+@@ -3,7 +3,11 @@
+ #include "ps2x/iop/iop_subsystem.h"
+ #include "../../ps2xIOP/tests/iop_compat_test_support.h"
+ 
++#include <cmath>
++#include <cstdio>
+ #include <vector>
++#include <memory>
++#include <string>
+ 
+ namespace
+ {
+@@ -17,6 +21,67 @@ namespace
+         }
+         return samples;
+     }
++
++    // Beta 3 (A2) helpers: a 440 Hz tone, and the tone's frequency in played frames (from zero crossings).
++    struct ToneSource
++    {
++        double phase = 0.0;
++        std::vector<int16_t> next(size_t frames)
++        {
++            std::vector<int16_t> v(frames * 2u);
++            for (size_t i = 0; i < frames; ++i)
++            {
++                const int16_t x = static_cast<int16_t>(std::lrint(12000.0 * std::sin(phase)));
++                v[i * 2u] = x;
++                v[i * 2u + 1u] = x;
++                phase += 2.0 * 3.14159265358979323846 * 440.0 / 48000.0;
++            }
++            return v;
++        }
++    };
++    double toneFrequency(const std::vector<int16_t> &frames)
++    {
++        size_t crossings = 0u;
++        for (size_t i = 2u; i < frames.size(); i += 2u)
++            if ((frames[i - 2u] < 0) != (frames[i] < 0))
++                ++crossings;
++        return static_cast<double>(crossings) / 2.0 / (static_cast<double>(frames.size() / 2u) / 48000.0);
++    }
++    // Plays 3 s with the queue held at `fill` frames (topped up before every 480-frame callback). Returns the played
++    // frames of the last 2 s, and the frames taken from the ring per frame played.
++    std::vector<int16_t> playHeld(Spu2FrameRing &ring, size_t fill, double *consumedPerPlayed)
++    {
++        ToneSource tone;
++        std::vector<int16_t> played, out(480u * 2u);
++        uint64_t pushed = 0u, playedFrames = 0u, pushedAtMark = 0u, availAtMark = 0u;
++        const auto first = tone.next(fill);
++        ring.push(first.data(), fill);
++        pushed += fill;
++        for (int cb = 0; cb < 300; ++cb)
++        {
++            const size_t have = ring.available();
++            if (have < fill)
++            {
++                const auto more = tone.next(fill - have);
++                ring.push(more.data(), fill - have);
++                pushed += fill - have;
++            }
++            if (cb == 100)
++            {
++                pushedAtMark = pushed;
++                availAtMark = ring.available();
++            }
++            ring.pop(out.data(), 480u);
++            if (cb >= 100)
++            {
++                played.insert(played.end(), out.begin(), out.end());
++                playedFrames += 480u;
++            }
++        }
++        const uint64_t taken = (pushed - pushedAtMark) + availAtMark - ring.available();
++        *consumedPerPlayed = static_cast<double>(taken) / static_cast<double>(playedFrames);
++        return played;
++    }
+ }
+ 
+ void register_ps2_audio_stream_tests()
+@@ -79,6 +144,74 @@ void register_ps2_audio_stream_tests()
+             t.Equals(near.available(), size_t{50}, "within the dead band one frame is consumed per frame played");
+         });
+ 
++        tc.Run("keep pitch: catching up keeps the tune's frequency (SoundTouch); the old way shifts it", [](TestCase &t)
++        {
++            // Steady sound timing: 200 ms target, two-stage catch-up. A queue held at twice the target plays 5% fast.
++            auto makeRing = [] {
++                auto r = std::make_unique<Spu2FrameRing>(48000u, 9600u, 38400u, 9600u);
++                r->setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++                return r;
++            };
++            double perPlayed = 0.0;
++            auto oldWay = makeRing();
++            const double fOld = toneFrequency(playHeld(*oldWay, 19200u, &perPlayed));
++            t.IsTrue(perPlayed > 1.045 && perPlayed < 1.055, "the old way plays 5% fast: " + std::to_string(perPlayed));
++            t.IsTrue(fOld > 455.0 && fOld < 470.0, "the old way raises the pitch about 5%: " + std::to_string(fOld) + " Hz");
++
++            auto kept = makeRing();
++            if (!kept->setKeepPitch(true))
++            {
++                t.IsFalse(kept->keepPitch(), "a build without SoundTouch says so and plays the old way");
++                return;
++            }
++            const double fKept = toneFrequency(playHeld(*kept, 19200u, &perPlayed));
++            t.IsTrue(perPlayed > 1.04 && perPlayed < 1.06, "keep pitch still catches up 5% fast: " + std::to_string(perPlayed));
++            t.IsTrue(fKept > 436.0 && fKept < 444.0, "keep pitch stays at 440 Hz: " + std::to_string(fKept) + " Hz");
++            t.Equals(static_cast<int>(kept->underruns()), 0, "no gaps while catching up");
++            std::printf("[keep-pitch test] 440 Hz tone at 5%% catch-up: old way %.1f Hz, keep pitch %.1f Hz (%.3f frames taken per frame played)\n",
++                        fOld, fKept, perPlayed);
++        });
++
++        tc.Run("keep pitch: at the target the tone and its level are unchanged", [](TestCase &t)
++        {
++            Spu2FrameRing ring(48000u, 9600u, 38400u, 9600u);
++            ring.setTwoStageCatchUp(true, 0.1, 0.005, 0.5, 0.05);
++            if (!ring.setKeepPitch(true))
++                return;
++            double perPlayed = 0.0;
++            const auto played = playHeld(ring, 9600u, &perPlayed);
++            const double f = toneFrequency(played);
++            double sum = 0.0;
++            for (int16_t x : played)
++                sum += static_cast<double>(x) * x;
++            const double rms = std::sqrt(sum / static_cast<double>(played.size()));
++            t.IsTrue(f > 438.0 && f < 442.0, "440 Hz: " + std::to_string(f));
++            t.IsTrue(perPlayed > 0.995 && perPlayed < 1.005, "normal speed: " + std::to_string(perPlayed));
++            t.IsTrue(rms > 12000.0 / std::sqrt(2.0) * 0.9 && rms < 12000.0 / std::sqrt(2.0) * 1.1, "same loudness: " + std::to_string(rms));
++            t.Equals(static_cast<int>(ring.underruns()), 0, "no gaps");
++            std::printf("[keep-pitch test] at the target: %.1f Hz, rms %.0f (input %.0f), %.4f frames taken per frame played\n", f, rms,
++                        12000.0 / std::sqrt(2.0), perPlayed);
++        });
++
++        tc.Run("keep pitch: running dry pads silence and counts a gap", [](TestCase &t)
++        {
++            Spu2FrameRing ring(48000u, 960u, 38400u, 9600u);
++            ring.setTwoStageCatchUp(false, 0.1, 0.005, 0.5, 0.05);
++            if (!ring.setKeepPitch(true))
++                return;
++            ToneSource tone;
++            const auto some = tone.next(4800u);
++            ring.push(some.data(), 4800u);
++            std::vector<int16_t> out(480u * 2u);
++            for (int i = 0; i < 20; ++i)
++                ring.pop(out.data(), 480u);
++            t.IsTrue(ring.underruns() >= 1u, "the gap is counted");
++            bool silent = true;
++            for (int16_t x : out)
++                silent = silent && x == 0;
++            t.IsTrue(silent, "silence once dry");
++        });
++
+         tc.Run("a full ring drops new frames and a long queue is trimmed to the latency cap", [](TestCase &t)
+         {
+             Spu2FrameRing ring(16u, 1u, 8u);
 diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
 index 2167956..2f96607 100644
 --- a/ps2xTest/src/ps2_memory_tests.cpp
@@ -15847,3 +17695,150 @@ index 0000000..90d0d15
 +        });
 +    });
 +}
+diff --git a/ps2xTest/src/ps2_runtime_io_tests.cpp b/ps2xTest/src/ps2_runtime_io_tests.cpp
+index 63ea0ac..c7a3432 100644
+--- a/ps2xTest/src/ps2_runtime_io_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_io_tests.cpp
+@@ -2,9 +2,11 @@
+ #include "ps2_runtime.h"
+ #include "ps2_syscalls.h"
+ #include "ps2_stubs.h"
++#include "host/mod_loader.h"
+ 
+ #include <filesystem>
+ #include <fstream>
++#include <iterator>
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -184,6 +186,41 @@ void register_ps2_runtime_io_tests()
+         });
+ #endif
+ 
++        tc.Run("PS2X_DISC_DIR moves disc reads only; the memory cards stay next to the program", [](TestCase &t)
++        {
++            const PS2Runtime::IoPaths saved = PS2Runtime::getIoPaths();
++            const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
++            const std::filesystem::path base = std::filesystem::temp_directory_path() / ("ps2recomp-discdir-" + stamp);
++            const std::filesystem::path internal = base / "game" / "disc";
++            const std::filesystem::path sd = base / "sd" / "budokai3-recomp-disc";
++            std::filesystem::create_directories(internal);
++            std::filesystem::create_directories(sd);
++            { std::ofstream(internal / "SLUS_209.98") << "elf"; }
++            { std::ofstream(sd / "SYSTEM.CNF") << "BOOT2 = cdrom0:\\SLUS_209.98;1"; }
++
++            ::setenv("PS2X_DISC_DIR", sd.string().c_str(), 1);
++            PS2Runtime::configureIoPathsFromElf((internal / "SLUS_209.98").string());
++            const PS2Runtime::IoPaths on = PS2Runtime::getIoPaths();
++            t.Equals(on.cdRoot.lexically_normal().string(), sd.lexically_normal().string(), "disc reads come from PS2X_DISC_DIR");
++            t.Equals(on.mcRoot.lexically_normal().string(), (internal / "mc0").lexically_normal().string(),
++                     "memory card 1 stays next to the program's SLUS_209.98");
++            t.Equals(on.elfDirectory.lexically_normal().string(), internal.lexically_normal().string(), "the program's folder is unchanged");
++
++            ::setenv("PS2X_DISC_DIR", (base / "not-plugged-in").string().c_str(), 1);
++            PS2Runtime::configureIoPathsFromElf((internal / "SLUS_209.98").string());
++            t.Equals(PS2Runtime::getIoPaths().cdRoot.lexically_normal().string(), internal.lexically_normal().string(),
++                     "a missing folder keeps the normal place");
++
++            ::unsetenv("PS2X_DISC_DIR");
++            PS2Runtime::configureIoPathsFromElf((internal / "SLUS_209.98").string());
++            t.Equals(PS2Runtime::getIoPaths().cdRoot.lexically_normal().string(), internal.lexically_normal().string(),
++                     "without PS2X_DISC_DIR nothing changes");
++
++            PS2Runtime::setIoPaths(saved);
++            std::error_code ec;
++            std::filesystem::remove_all(base, ec);
++        });
++
+         tc.Run("ROM0 ROMVER is exposed as the 14-byte firmware pseudo-file", [](TestCase &t)
+         {
+             TestContext test;
+@@ -723,6 +760,88 @@ void register_ps2_runtime_io_tests()
+                      "sceCdSearchFile should assign a pseudo LSN for the resolved host file");
+         });
+ 
++        tc.Run("mod loader serves replaced AFS entries through sceCdSearchFile and sceCdRead", [](TestCase &t)
++        {
++            TestContext test;
++            auto put32 = [](std::vector<uint8_t> &b, size_t at, uint32_t v)
++            { for (int i = 0; i < 4; ++i) b[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
++            // A made-up archive (no game data): 2 entries, "one.bin" 100 bytes at 0x800, "two.bin" 10 bytes at
++            // 0x1000, name table at 0x1800.
++            std::vector<uint8_t> afs(0x2000, 0);
++            std::memcpy(afs.data(), "AFS\0", 4);
++            put32(afs, 4, 2);
++            put32(afs, 8, 0x800); put32(afs, 12, 100);
++            put32(afs, 16, 0x1000); put32(afs, 20, 10);
++            put32(afs, 24, 0x1800); put32(afs, 28, 2 * 48);
++            std::memset(afs.data() + 0x800, 'A', 100);
++            std::memset(afs.data() + 0x1000, 'B', 10);
++            std::memcpy(afs.data() + 0x1800, "one.bin", 7); put32(afs, 0x1800 + 44, 100);
++            std::memcpy(afs.data() + 0x1800 + 48, "two.bin", 7); put32(afs, 0x1800 + 48 + 44, 10);
++            std::filesystem::create_directories(test.paths.cdRoot / "usr");
++            {
++                std::ofstream out(test.paths.cdRoot / "usr" / "modtest.afs", std::ios::binary);
++                out.write(reinterpret_cast<const char *>(afs.data()), static_cast<std::streamsize>(afs.size()));
++            }
++            // A mod that replaces "two.bin" with 5000 bytes (too big for its slot, so it's appended).
++            const std::filesystem::path mods = test.paths.base / "mods";
++            std::filesystem::create_directories(mods / "bigtwo" / "USR" / "MODTEST.AFS");
++            {
++                std::ofstream(mods / "enabled.txt") << "# test\nbigtwo\nmissing-mod\n";
++                std::ofstream(mods / "bigtwo" / "mod.txt") << "name = Big two\n";
++                std::ofstream out(mods / "bigtwo" / "USR" / "MODTEST.AFS" / "TWO.BIN", std::ios::binary);
++                const std::string big(5000, 'Z');
++                out.write(big.data(), static_cast<std::streamsize>(big.size()));
++            }
++            // A "modes" folder is reserved for later game modes: even a path that looks like this archive is ignored.
++            std::filesystem::create_directories(mods / "bigtwo" / "modes" / "USR" / "MODTEST.AFS");
++            std::ofstream(mods / "bigtwo" / "modes" / "USR" / "MODTEST.AFS" / "ONE.BIN") << "not a replacement";
++            std::ofstream(mods / "bigtwo" / "modes" / "ladder.txt") << "reserved";
++            setenv("PS2X_MODS_DIR", mods.string().c_str(), 1);
++            mod_loader::resetForTests();
++            t.Equals(static_cast<int>(mod_loader::affectedArchivesForTests()), 1,
++                     "only the real archive is affected; the modes folder is skipped");
++
++            constexpr uint32_t fileAddr = GUEST_BUFFER_AREA_START + 0x1D00;
++            constexpr uint32_t pathAddr = GUEST_STRING_AREA_START + 0xD00;
++            constexpr uint32_t bufAddr = GUEST_BUFFER_AREA_START + 0x4000;
++            writeGuestString(test.rdram.data(), pathAddr, "\\USR\\MODTEST.AFS;1");
++            clearContext(test.ctx);
++            setRegU32(test.ctx, 4, fileAddr);
++            setRegU32(test.ctx, 5, pathAddr);
++            ps2_stubs::sceCdSearchFile(test.rdram.data(), &test.ctx, nullptr);
++            t.Equals(getRegS32(&test.ctx, 2), 1, "the archive should be found");
++            const uint32_t lsn = readGuestU32(test.rdram.data(), fileAddr + 0);
++            const uint32_t size = readGuestU32(test.rdram.data(), fileAddr + 4);
++            t.IsTrue(size >= 0x2000u + 5000u, "the game should see the grown archive size");
++
++            // Read the whole virtual archive and check the table of contents and both entries.
++            const uint32_t sectors = (size + 2047u) / 2048u;
++            clearContext(test.ctx);
++            setRegU32(test.ctx, 4, lsn);
++            setRegU32(test.ctx, 5, sectors);
++            setRegU32(test.ctx, 6, bufAddr);
++            ps2_stubs::sceCdRead(test.rdram.data(), &test.ctx, nullptr);
++            t.Equals(getRegS32(&test.ctx, 2), 1, "sceCdRead of the modded archive should succeed");
++            const uint8_t *v = test.rdram.data() + bufAddr;
++            auto get32 = [v](size_t at) { uint32_t x = 0; for (int i = 0; i < 4; ++i) x |= uint32_t(v[at + i]) << (8 * i); return x; };
++            t.Equals(get32(8), 0x800u, "entry 0 keeps its offset");
++            t.Equals(get32(12), 100u, "entry 0 keeps its size");
++            t.Equals(get32(20), 5000u, "entry 1 has the replacement's size");
++            const uint32_t twoAt = get32(16);
++            t.IsTrue(twoAt >= 0x2000u, "the bigger replacement is appended past the original end");
++            t.Equals(static_cast<int>(v[0x800]), static_cast<int>('A'), "entry 0's data is the original");
++            t.Equals(static_cast<int>(v[twoAt]), static_cast<int>('Z'), "entry 1's data is the replacement");
++            t.Equals(static_cast<int>(v[twoAt + 4999]), static_cast<int>('Z'), "all of the replacement is served");
++
++            // The player's file on disk is untouched.
++            std::ifstream in(test.paths.cdRoot / "usr" / "modtest.afs", std::ios::binary);
++            std::vector<uint8_t> disk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++            t.IsTrue(disk == afs, "the original archive must not change");
++
++            unsetenv("PS2X_MODS_DIR");
++            mod_loader::resetForTests();
++        });
++
+         tc.Run("sceCdLayerSearchFile resolves host files regardless of layer", [](TestCase &t)
+         {
+             TestContext test;

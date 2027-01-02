@@ -51,6 +51,7 @@ set(GS_SRC
   Renderers/Null/GSRendererNull.cpp
   Renderers/HW/GSHwHack.cpp Renderers/HW/GSRendererHW.cpp Renderers/HW/GSTextureCache.cpp
   Renderers/HW/GSRendererHWMultiISA.cpp
+  Renderers/HW/GSTextureReplacements.cpp Renderers/HW/GSTextureReplacementLoaders.cpp
   Renderers/SW/GSDrawScanline.cpp Renderers/SW/GSRasterizer.cpp Renderers/SW/GSRendererSW.cpp Renderers/SW/GSTextureCacheSW.cpp
   Renderers/SW/GSDrawScanlineCodeGenerator.all.cpp Renderers/SW/GSSetupPrimCodeGenerator.all.cpp
   Renderers/OpenGL/GLContextEGL.cpp Renderers/OpenGL/GLProgram.cpp
@@ -80,3 +81,5 @@ add_executable(gs_selftest EXCLUDE_FROM_ALL test/gs_selftest.cpp)
 target_link_libraries(gs_selftest PRIVATE pcsx2gs)
 add_executable(gs_splittest EXCLUDE_FROM_ALL test/gs_splittest.cpp)
 target_link_libraries(gs_splittest PRIVATE pcsx2gs)
+add_executable(gs_texpacktest EXCLUDE_FROM_ALL test/gs_texpacktest.cpp)
+target_link_libraries(gs_texpacktest PRIVATE pcsx2gs)

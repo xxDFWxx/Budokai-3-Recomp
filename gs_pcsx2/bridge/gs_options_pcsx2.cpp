@@ -7,6 +7,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <filesystem>
 #include <cstring>
 #include <mutex>
 
@@ -18,6 +20,47 @@ namespace gs_options
         Values g_live;       // what the player has now (starts as settings.txt)
         bool g_livePending = false;
     }
+
+    // Beta 3 prep: texture packs (PCSX2's texture replacement). A pack is a folder of PNG/DDS files named by texture
+    // hash, as PCSX2 makes them: <textures>/SLUS-20998/replacements/... (PCSX2's layout). Zip packs aren't supported in
+    // this build (no libzip; see shim/include/zip.h).
+    //   PS2X_TEXTURE_PACKS = on (default) | off      load packs if the folder has any
+    //   PS2X_TEXTURE_DUMP  = off (default) | on      save the game's textures for pack makers (slow, lots of files)
+    //   PS2X_TEXTURES_DIR  = folder                   default ~/.local/share/budokai3-recomp/textures
+    static void applyTexturePacks(Pcsx2Config::GSOptions &config)
+    {
+        auto isOn = [](const char *name, bool def) {
+            const char *v = std::getenv(name);
+            if (!v || !*v)
+                return def;
+            return std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0;
+        };
+        std::string dir;
+        if (const char *d = std::getenv("PS2X_TEXTURES_DIR"); d && *d)
+            dir = d;
+        else if (const char *x = std::getenv("XDG_DATA_HOME"); x && *x)
+            dir = std::string(x) + "/budokai3-recomp/textures";
+        else if (const char *h = std::getenv("HOME"); h && *h)
+            dir = std::string(h) + "/.local/share/budokai3-recomp/textures";
+        EmuFolders::Textures = dir;
+        config.LoadTextureReplacements = isOn("PS2X_TEXTURE_PACKS", true) && !dir.empty();
+        config.LoadTextureReplacementsAsync = true;  // load in the background: no stutter, a texture may pop in late
+        config.PrecacheTextureReplacements = false;  // don't load a whole pack into memory up front (the Deck has 16 GB shared)
+        config.DumpReplaceableTextures = isOn("PS2X_TEXTURE_DUMP", false) && !dir.empty();
+        config.DumpReplaceableMipmaps = false;
+        config.DumpTexturesWithFMVActive = false;
+        if (config.LoadTextureReplacements)
+        {
+            std::error_code ec;
+            if (std::filesystem::exists(dir + "/SLUS-20998.zip", ec) && !std::filesystem::is_directory(dir + "/SLUS-20998", ec))
+                std::fprintf(stderr, "[pcsx2gs] texture packs: found SLUS-20998.zip, but zip packs aren't supported in this "
+                                     "build. Unzip it so the files are in %s/SLUS-20998/replacements/\n", dir.c_str());
+        }
+        std::fprintf(stderr, "[pcsx2gs] texture packs: %s, dumping: %s, folder %s\n",
+                     config.LoadTextureReplacements ? "on" : "off", config.DumpReplaceableTextures ? "on" : "off",
+                     dir.empty() ? "(none: no HOME)" : (dir + "/SLUS-20998").c_str());
+    }
+
 
     // Call in open(), after the upscale block and before EmuConfig.GS = config / GSopen().
     void applyFromEnv(Pcsx2Config::GSOptions &config)
@@ -36,6 +79,7 @@ namespace gs_options
         config.ShadeBoost_Saturation = static_cast<u8>(v.saturation);
         config.ShadeBoost_Gamma = static_cast<u8>(v.gamma);
         std::fprintf(stderr, "[pcsx2gs] player graphics: %s\n", describe(v).c_str());
+        applyTexturePacks(config);
     }
 
     // Call in readFrameAsync() on the texture about to be downloaded, i.e. replace
