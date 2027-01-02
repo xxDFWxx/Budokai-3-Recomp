@@ -39,3 +39,9 @@ The Beta 2 run (30-31 Dec) measured the SD card as good as internal storage for 
 - A real move to the SD card and back with the real game: time taken, the save loads, movies and fights the same.
 - How long "Move now" takes when nothing else changed.
 - Game Mode start from the Steam shortcut with the files on the card, and with the card out.
+
+## Deck results (2 Jan)
+
+A real move to the SD card's root took 8.5 minutes in all and back 7.4 (from one place on the card to another, which is
+the slowest case); all 27 files matched each time, the save and settings were untouched, and the opening and an HTC fight
+ran as fast as before. With the card's folder missing, run.sh stopped with its message. Not tested: two different drives.

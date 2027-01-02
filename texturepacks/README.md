@@ -47,3 +47,12 @@
 - Deck: build with the patches, start the game with `PS2X_TEXTURE_DUMP=on` for a minute of a fight (check the dumps
   appear and the frame rate), then a hand-made test replacement for one dumped texture.
 - Packs come from their makers. The project never hosts, bundles or links to game-derived art.
+
+## Deck results (2 Jan, the real game)
+
+- Dumping one fight (menus included): 2,120 files, 291 MB, still about 60 vblanks/s.
+- A dumped texture (the arena floor) with its colours inverted showed in the next run; `texture_packs = off` brought the original back.
+- **The log doesn't say which replacements matched**: PCSX2's "Found replacement" line is only in debug builds. A count in
+  our log would help pack makers and players.
+- Some textures (fighter portraits beside the health bars, stage icons) share their 128x128 or 256x256 area with other, changing
+  data, so the same picture was dumped many times under different names. A pack can only match the versions it has.

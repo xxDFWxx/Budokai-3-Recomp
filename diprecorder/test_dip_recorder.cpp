@@ -52,8 +52,28 @@ int main()
         dumps += dips::pushRowForTests(normal, 25.0, out, sizeof out);
     CHECK(dumps == 1);
 
+    // The game falling behind with every picture on time: 50 vblanks/s (every 6th frame has none) is caught; a 0-then-2
+    // wobble and the catch-up after a long frame are not.
+    for (int i = 0; i < 150; ++i)
+        dips::pushRowForTests(normal, 25.0, out, sizeof out);
+    dips::Row none = normal, two = normal;
+    none.vbl = 0;
+    two.vbl = 2;
+    dumps = 0;
+    for (int i = 0; i < 300; ++i)
+        dumps += dips::pushRowForTests(i % 2 ? two : none, 25.0, out, sizeof out);
+    CHECK(dumps == 0);
+    bool behind = false;
+    for (int i = 0; i < 100; ++i)
+        if (dips::pushRowForTests(i % 6 ? normal : none, 25.0, out, sizeof out))
+        {
+            ++dumps;
+            behind = std::strstr(out, "game behind: ") != nullptr && std::strstr(out, "slow frame") == nullptr;
+        }
+    CHECK(dumps == 1 && behind);
+
     // At most 40 dumps a run, with a closing line on the last.
-    int total = 2;
+    int total = 3;
     bool closing = false;
     for (int k = 0; k < 60; ++k)
     {

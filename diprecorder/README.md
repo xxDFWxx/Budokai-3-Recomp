@@ -45,3 +45,20 @@ used the time; `ee_vu1` high points at the VU1 thread.
 ## For the Deck (after Beta 2 ships)
 Build with the chain, then `PS2X_DIP_RECORDER=1 PS2X_PERF_LOG=1` through the fights that dip (World Tournament start,
 Mountains, Archipelago intro), and send the `[dips]` blocks back to chat.
+
+## Second trigger: the game falling behind (2 Jan, after the first Deck run)
+
+The first Deck runs showed 5-second windows at 56.6-58 vblanks/s, two of them with a sound gap, where every picture was on time
+(60.0 pictures/s): the game itself ran slow and no frame was over the limit, so nothing was recorded. The recorder now
+also writes a block when the game is 2.5 or more vblanks short over 20 frames: `[dips] game behind: 3.1 vblanks short
+over 20 frames at ...`, with the same rows. An ordinary 0-then-2 wobble doesn't trigger it (tested), nor does a long
+frame the game catches up from.
+
+## Deck results (2 Jan, 16:10 at 2x)
+
+- **Game behind** (11 blocks in 3 Tournament and 3 HTC runs, at the fight's start and again about 40 s in): the game
+  thread has almost nothing to spare. Average share of the worst 0.6 s: the game's own code 42%, waiting for the VU1
+  thread 30%, IOP (sound, pad, disc) 17%, spare 11%, waiting for the GS worker 0%, disc 1%. The GS worker was busy 40% of the time.
+  So these dips are on the CPU side (game code and VU1 together), not drawing and not storage.
+- **Slow pictures**: one 60-99 ms picture per fight, from the vibration search (fixes/README.md, 0002); gone after the fix.
+- Test scripts that take screenshots cause 25-35 ms pictures of their own: measure with screenshots off.

@@ -34,3 +34,9 @@ music stays in key.
 - SoundTouch holds about 30-50 ms of sound itself. The total delay stays the same, so the ring keeps that much less in
   reserve, which could mean more gaps in dipping fights. The Deck run should count sound gaps with it on and off.
 - CPU cost on the Deck: to measure (PCSX2 runs the same code at full speed on far weaker machines).
+
+## Deck results (2 Jan, 16:10 at 2x; 2 runs each, on and off in turn; opening 3)
+
+No measurable difference: same speed, about the same sound gaps (Tournament 1-2 per run
+either way, HTC none, the opening one in 3 runs either way),
+same CPU use (HTC and Tournament 178-187% of a core). How it sounds still needs a listener.

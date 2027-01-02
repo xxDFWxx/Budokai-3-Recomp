@@ -39,3 +39,9 @@ and also for players on other PCs and controllers.
 - In a fight: swap Cross and Square, check they swap; hold Select, check the quick menu still opens.
 - With the Deck's controller read directly (Desktop Mode, outside Steam) and through Steam (Game Mode).
 - A keyboard key change from Desktop Mode.
+
+## Deck results (2 Jan, keyboard)
+
+Cross and Square swapped both ways in a fight (pad trace, and Goku punched on Cross); holding Select still opened the
+quick menu with `button_select = start`, and a tap paused the game; `keys_cross = j` worked and X then did nothing. The
+launcher showed all of them and Reset controls cleared them. Still to check by hand: the Deck's own buttons.

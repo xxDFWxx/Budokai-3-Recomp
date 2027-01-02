@@ -84,3 +84,12 @@ so mods made for that version load cleanly on Beta 3. Before this, such a folder
 archive name the game never opens), but it inflated the log's "archives affected" count and the launcher's file
 count. Runtime test: the end-to-end mod test now has a `modes` folder and checks only 1 archive is affected (it
 reports 2 with the skip removed). Launcher: the mods list test has `modes/` and `Modes/` folders; file counts unchanged.
+
+## Deck results (2 Jan, the real game)
+
+- All six archives on the disc (DATA_CMN, DATA_USA, LANG_USA, LANG_JPN, ADX_USA, ADX_JPN) are standard AFS, and none has a name
+  table: **mods for this game must use `#<index>`**. The other big files are movies (`.SFD`, not AFS).
+- A mod swapping two entries of DATA_CMN.AFS showed both on the character select screen; `[mods]` named both. A second
+  mod on a **later** line of enabled.txt won for its entry; on an earlier line it lost. `PS2X_MODS=off` worked.
+- Loading the character select screen took the same time with and without the mod (2.2-2.5 s, 7 runs).
+- The launcher listed both mods with the right file counts; a `modes` folder wasn't counted.

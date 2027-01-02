@@ -3861,10 +3861,10 @@ index 0000000..02c31b2
 +}
 diff --git a/ps2xRuntime/src/lib/host/dip_recorder.cpp b/ps2xRuntime/src/lib/host/dip_recorder.cpp
 new file mode 100644
-index 0000000..98eef1a
+index 0000000..5d54d41
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/dip_recorder.cpp
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,177 @@
 +// Beta 3 prep: the slow-frame recorder (see dip_recorder.h).
 +#include "dip_recorder.h"
 +
@@ -3883,6 +3883,12 @@ index 0000000..98eef1a
 +        constexpr int kAfter = 30;       // and after it
 +        constexpr int kMaxDumps = 40;    // per run, so a bad run can't flood the log
 +        constexpr double kGapMs = 2000;  // at least this long between dumps
++        // The picture can stay at 60 while the game itself runs slow (found on the Deck, 2 Jan: 57.4 vblanks/s and a
++        // sound gap with no frame over 17 ms), so falling behind is a trigger of its own: this many vblanks short of the
++        // time that passed, over this many frames (an ordinary frame's 0-then-2 vblanks is at most about 1).
++        constexpr int kBehindRows = 20;
++        constexpr double kBehindVblanks = 2.5;
++        constexpr double kVblankMs = 1001.0 / 60.0;
 +
 +        struct State
 +        {
@@ -3890,6 +3896,7 @@ index 0000000..98eef1a
 +            uint64_t count = 0;          // rows pushed so far
 +            uint64_t pendingAt = 0;      // row index of a slow frame waiting for its "after" rows (0 = none)
 +            double pendingMs = 0;
++            double pendingBehind = 0;    // vblanks short, when that was the reason (0 = a slow frame)
 +            int dumps = 0;
 +            double sinceDumpMs = 1e9;
 +            double clockMs = 0;
@@ -3909,12 +3916,31 @@ index 0000000..98eef1a
 +            return ms;
 +        }
 +
-+        std::string dumpText(uint64_t slowIndex, double slowMs, double clockMs)
++        // PS2 vblanks the game is short of over the last kBehindRows frames.
++        double vblanksBehind()
++        {
++            if (g.count < static_cast<uint64_t>(kBehindRows))
++                return 0;
++            double ms = 0;
++            int vbl = 0;
++            for (uint64_t i = g.count - kBehindRows; i < g.count; ++i)
++            {
++                ms += g.rows[i % kHistory].dtMs;
++                vbl += g.rows[i % kHistory].vbl;
++            }
++            return ms / kVblankMs - vbl;
++        }
++
++        std::string dumpText(uint64_t slowIndex, double slowMs, double behind, double clockMs)
 +        {
 +            std::string s;
 +            char line[256];
-+            std::snprintf(line, sizeof line, "[dips] slow frame: %.1f ms at %.2f s. Rows: ms per host frame\n", slowMs,
-+                          clockMs / 1000.0);
++            if (behind > 0)
++                std::snprintf(line, sizeof line, "[dips] game behind: %.1f vblanks short over %d frames at %.2f s. Rows: ms per host frame\n",
++                              behind, kBehindRows, clockMs / 1000.0);
++            else
++                std::snprintf(line, sizeof line, "[dips] slow frame: %.1f ms at %.2f s. Rows: ms per host frame\n", slowMs,
++                              clockMs / 1000.0);
 +            s += line;
 +            s += "[dips]  frame    dt  vbl ee_idle  ee_gs ee_vu1    iop   disc gs_idle underrun\n";
 +            const uint64_t first = slowIndex >= kBefore ? slowIndex - kBefore : 0;
@@ -3938,14 +3964,19 @@ index 0000000..98eef1a
 +            const uint64_t index = g.count++;
 +            g.clockMs += row.dtMs;
 +            g.sinceDumpMs += row.dtMs;
-+            if (!g.pendingAt && row.dtMs > thresholdMs && g.dumps < kMaxDumps && g.sinceDumpMs >= kGapMs && index > 0)
++            if (!g.pendingAt && g.dumps < kMaxDumps && g.sinceDumpMs >= kGapMs && index > 0)
 +            {
-+                g.pendingAt = index;
-+                g.pendingMs = row.dtMs;
++                const double behind = vblanksBehind();
++                if (row.dtMs > thresholdMs || behind >= kBehindVblanks)
++                {
++                    g.pendingAt = index;
++                    g.pendingMs = row.dtMs;
++                    g.pendingBehind = row.dtMs > thresholdMs ? 0 : behind;
++                }
 +            }
 +            if (g.pendingAt && index >= g.pendingAt + kAfter)
 +            {
-+                const std::string text = dumpText(g.pendingAt, g.pendingMs, g.clockMs);
++                const std::string text = dumpText(g.pendingAt, g.pendingMs, g.pendingBehind, g.clockMs);
 +                g.pendingAt = 0;
 +                ++g.dumps;
 +                g.sinceDumpMs = 0;
@@ -3962,7 +3993,7 @@ index 0000000..98eef1a
 +        const char *v = std::getenv("PS2X_DIP_RECORDER");
 +        const bool on = v && v[0] == '1';
 +        if (on)
-+            std::fprintf(stderr, "[dips] recorder on: frames slower than %.0f ms are logged with the second around them\n",
++            std::fprintf(stderr, "[dips] recorder on: frames slower than %.0f ms, and moments the game falls behind, are logged with the second around them\n",
 +                         threshold());
 +        return on;
 +    }
@@ -4096,10 +4127,10 @@ index 0000000..b0cb795
 +}
 diff --git a/ps2xRuntime/src/lib/host/host_rumble.cpp b/ps2xRuntime/src/lib/host/host_rumble.cpp
 new file mode 100644
-index 0000000..d707544
+index 0000000..1d9de13
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/host_rumble.cpp
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,256 @@
 +// Beta 2: controller vibration (see host_rumble.h).
 +#include "host_rumble.h"
 +
@@ -4110,8 +4141,10 @@ index 0000000..d707544
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <future>
 +#include <mutex>
 +#include <string>
++#include <system_error>
 +
 +#if __has_include("raylib.h")
 +#include "raylib.h"
@@ -4174,7 +4207,23 @@ index 0000000..d707544
 +        bool g_reportedNone = false;
 +        Motor g_sent{};
 +        bool g_sentAny = false;
++
++        // The search opens every input device to ask whether it can vibrate, and the kernel takes 4-12 ms to close each
++        // one: 60-100 ms on a Steam Deck, seen as one late picture at a fight's first hit. So it runs on its own thread
++        // and pump() picks up the answer in a later frame.
++        Found findDevice(const std::string &prefer)
++        {
++            const auto devs = b3rumble::list_rumble_devices();
++            const int i = b3rumble::pick_device(devs, prefer);
++            if (i < 0)
++                return {};
++            return {devs[static_cast<size_t>(i)].path, devs[static_cast<size_t>(i)].name};
++        }
++        std::atomic<Finder> g_finder{findDevice};
++        std::future<Found> g_search;
 +    }
++
++    void setFinderForTests(Finder finder) { g_finder.store(finder ? finder : findDevice); }
 +
 +    Motor decode(const ActBytes &align, const ActBytes &data)
 +    {
@@ -4261,31 +4310,39 @@ index 0000000..d707544
 +        // /dev/input), then retry every 5 s if none was found (a controller may be plugged in later).
 +        if (!g_dev.is_open())
 +        {
-+            if (!wantsBuzz || now < g_nextTryMs)
-+                return;
-+            g_nextTryMs = now + 5000;
-+            std::string path;
-+            std::string name;
-+            if (const char *forced = std::getenv("PS2X_RUMBLE_DEV"))
++            if (!g_search.valid())
 +            {
-+                path = forced;
-+                name = forced;
-+            }
-+            else
-+            {
-+                const auto devs = b3rumble::list_rumble_devices();
-+                std::string prefer;
-+#ifdef HOST_RUMBLE_HAS_RAYLIB
-+                if (IsGamepadAvailable(0))
-+                    prefer = GetGamepadName(0);
-+#endif
-+                const int i = b3rumble::pick_device(devs, prefer);
-+                if (i >= 0)
++                if (!wantsBuzz || now < g_nextTryMs)
++                    return;
++                g_nextTryMs = now + 5000;
++                if (const char *forced = std::getenv("PS2X_RUMBLE_DEV"))
 +                {
-+                    path = devs[static_cast<size_t>(i)].path;
-+                    name = devs[static_cast<size_t>(i)].name;
++                    std::promise<Found> known;
++                    known.set_value({forced, forced});
++                    g_search = known.get_future();
++                }
++                else
++                {
++                    std::string prefer;
++#ifdef HOST_RUMBLE_HAS_RAYLIB
++                    if (IsGamepadAvailable(0))
++                        prefer = GetGamepadName(0);
++#endif
++                    try
++                    {
++                        g_search = std::async(std::launch::async, g_finder.load(), prefer);
++                    }
++                    catch (const std::system_error &)
++                    {
++                        return; // no thread to be had right now: try again in 5 s
++                    }
 +                }
 +            }
++            if (g_search.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
++                return;
++            const Found found = g_search.get();
++            const std::string &path = found.path;
++            const std::string &name = found.name;
 +            if (path.empty() || !g_dev.open(path))
 +            {
 +                if (!g_reportedNone)
@@ -4323,14 +4380,19 @@ index 0000000..d707544
 +        }
 +    }
 +
-+    void shutdown() { g_dev.close(); }
++    void shutdown()
++    {
++        if (g_search.valid())
++            g_search.wait(); // at most the length of one search
++        g_dev.close();
++    }
 +}
 diff --git a/ps2xRuntime/src/lib/host/host_rumble.h b/ps2xRuntime/src/lib/host/host_rumble.h
 new file mode 100644
-index 0000000..905315c
+index 0000000..1d34555
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/host/host_rumble.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,59 @@
 +// Beta 2: controller vibration for the game (libpad "act align" / "act direct" -> Linux force feedback).
 +//
 +// The game's pad calls run on the guest thread; the device is opened and driven from the render thread, once a frame,
@@ -4340,6 +4402,7 @@ index 0000000..905315c
 +// Test only: PS2X_RUMBLE_DEV=/dev/input/eventN uses that device; PS2X_RUMBLE_TRACE=1 logs every motor change.
 +#pragma once
 +#include <cstdint>
++#include <string>
 +
 +namespace host_rumble
 +{
@@ -4380,6 +4443,14 @@ index 0000000..905315c
 +    constexpr int64_t kStaleMs = 500;
 +    // What the motors should do now.
 +    Motor wanted(Motor game, bool enabled, bool paused, int64_t msSinceHeartbeat);
++
++    // The search for a controller that can vibrate (runs on its own thread); tests put a slow one in its place.
++    struct Found
++    {
++        std::string path, name; // empty path: none
++    };
++    using Finder = Found (*)(const std::string &prefer);
++    void setFinderForTests(Finder finder); // nullptr = the real one
 +}
 diff --git a/ps2xRuntime/src/lib/host/mod_loader.cpp b/ps2xRuntime/src/lib/host/mod_loader.cpp
 new file mode 100644
