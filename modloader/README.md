@@ -2,6 +2,50 @@
 
 > **Folded in (2 Jan):** this folder's runtime patches are now part of `patches/all-runtime-changes.diff` on beta3-prep, and `texturepacks/0001` is applied to `gs_pcsx2/`. The files here are kept for review; don't apply them again.
 
+## Making a mod (short guide)
+
+**What a mod is:** a folder in `~/.local/share/budokai3-recomp/mods/` that holds replacement files. The disc files are never changed.
+
+```
+mods/
+  enabled.txt                 which mods are on, one folder name per line
+  my-mod/
+    mod.txt                   name = ..., author = ..., version = ...
+    USR/DATA_CMN.AFS/#1234    replaces entry 1234 of that archive
+```
+
+1. **Use entry numbers.** This game's archives have no file names inside, so a replacement is called `#` and the entry's number, with no
+   extension: `#1234`. Numbers start at 0. Names from other tools (`file_1234.bin` and so on) don't work.
+2. **Later lines in enabled.txt win.** If two mods replace the same entry, the one further down is used. The launcher (Settings > Mods and
+   texture packs) writes this file; X moves a mod earlier.
+3. **A replacement must be in the format the game expects** at that place: same kind of file, uncompressed. It may be bigger than the original,
+   but a much bigger one could crash the game.
+4. **Check the log** (`budokai3-log.txt`): one `[mods]` line for each replaced entry, and a clear line for anything wrong.
+
+### Finding an entry's number
+
+- `python3 modloader/afs_entries.py USR/DATA_CMN.AFS` (run it from this repo's folder; USR is in the game's disc folder) lists every entry's number, size and first four letters. These say what it is:
+  `#AMT` = textures, `#AMO` = a model, `#AMB` = a box with several parts, `#AMM` = animations.
+- `--copy 1234 FILE` copies one entry out to look at. An AFS tool that shows numbers does the same job; check that it counts from 0.
+- Entries that belong together are often next to each other, so once you know one, look at its neighbours.
+- To be sure, make a test mod that swaps two entries of the same kind and size, and see what changes in the game.
+
+Please share only your own work, never files copied out of the game.
+
+### Worked example: swapping two pictures
+
+The mod used for the Deck test swaps the two big Goku portraits behind the fighters on the character select screen, entries 3924 and 3925 of
+`USR/DATA_CMN.AFS`. It contains no new art, so it is a good first try:
+
+1. Copy both entries out: `--copy 3924 a` and `--copy 3925 b`.
+2. Make `mods/portrait-swap/USR/DATA_CMN.AFS/`. Put `b` in it as `#3924` and `a` as `#3925`.
+3. Write `mods/portrait-swap/mod.txt` with a `name =` line.
+4. Turn it on in the launcher (or add the line `portrait-swap` to enabled.txt) and start the game.
+5. The log shows a `[mods]` line for each of the two entries. On character select, the blue and the red picture have changed places.
+6. A second mod holding only the original `#3924`, on a later line, puts that one picture back. On an earlier line it has no effect.
+
+## Background
+
 Written in chat on 2026-12-25. Not used by the game yet. Learned from the idea behind Burst Limit Recompiled's virtual
 archive; no code copied (that repo has no licence). Tested only with made-up archives; no game data anywhere here.
 

@@ -38,6 +38,18 @@ namespace pcsx2gs
 
     void vsync(uint32_t field, bool registersWritten);
 
+    // Texture packs (Beta 3): how many of a pack's textures the game has used. GS thread: kept up to date by vsync(), which
+    // also logs a "[textures]" line every 60 s while a pack is installed. Any thread: reading them, and the line at exit.
+    struct TextureCounts
+    {
+        uint32_t loaded = 0;      // replacements read from the pack and in use
+        uint32_t matched = 0;     // different game textures the pack has a file for (more than loaded: still loading, or unreadable)
+        uint32_t lookedUp = 0;    // different game textures looked up in the pack
+        uint32_t packFiles = 0;   // files in the pack; 0 = no pack installed
+    };
+    TextureCounts textureCounts();
+    void textureSummary(); // at exit; prints nothing without a pack
+
     // The displayed frame (after PCRTC merge) as RGBA8, at internal resolution.
     bool readFrame(uint32_t &width, uint32_t &height, std::vector<uint32_t> &pixels);
     // Same image, without waiting for the GPU: starts copying the current frame into one of two pixel buffers and

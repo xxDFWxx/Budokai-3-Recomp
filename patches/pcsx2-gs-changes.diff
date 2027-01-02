@@ -11,3 +11,55 @@ index 317e247f0..c2dee8bdf 100644
  					// all data available? usually is
  
  					total = path.nloop * path.nreg;
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp b/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+index 77a28df..1bb3bf6 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+@@ -137,6 +137,11 @@ namespace GSTextureReplacements
+ 	/// Lookup map of texture names to replacements, if they exist.
+ 	static std::unordered_map<TextureName, ReplacementFile> s_replacement_texture_filenames;
+ 
++	/// Budokai 3 recomp: for the log's "[textures]" line. Different textures looked up while a pack is installed, and how
++	/// many of them the pack has a file for. GS thread only.
++	static std::unordered_set<TextureName> s_looked_up_textures;
++	static u32 s_matched_textures = 0;
++
+ 	/// Lookup map of texture names without CLUT hash, to know when we need to disable paltex.
+ 	static std::unordered_set<TextureName> s_replacement_textures_without_clut_hash;
+ 
+@@ -552,6 +557,8 @@ GSTexture* GSTextureReplacements::LookupReplacementTexture(const GSTextureCache:
+ 
+ 	// replacement for this name exists?
+ 	auto fnit = s_replacement_texture_filenames.find(name);
++	if (s_looked_up_textures.insert(name).second && fnit != s_replacement_texture_filenames.end())
++		s_matched_textures++;
+ 	if (fnit == s_replacement_texture_filenames.end())
+ 		return nullptr;
+ 
+@@ -940,6 +947,13 @@ u32 GSTextureReplacements::GetDumpedTextureCount()
+ 	return static_cast<u32>(s_dumped_textures.size());
+ }
+ 
++void GSTextureReplacements::GetLookupCounts(u32* pack_files, u32* looked_up, u32* matched)
++{
++	*pack_files = static_cast<u32>(s_replacement_texture_filenames.size());
++	*looked_up = static_cast<u32>(s_looked_up_textures.size());
++	*matched = s_matched_textures;
++}
++
+ u32 GSTextureReplacements::GetLoadedTextureCount()
+ {
+ 	std::unique_lock<std::mutex> lock(s_replacement_texture_cache_mutex);
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureReplacements.h b/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
+index 079cbcf..26f3589 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
++++ b/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
+@@ -39,6 +39,8 @@ namespace GSTextureReplacements
+ 
+ 	bool HasAnyReplacementTextures();
+ 	bool HasReplacementTextureWithOtherPalette(const GSTextureCache::HashCacheKey& hash);
++	/// Budokai 3 recomp: files in the pack, different textures looked up, and how many of those the pack has (GS thread).
++	void GetLookupCounts(u32* pack_files, u32* looked_up, u32* matched);
+ 	GSTexture* LookupReplacementTexture(const GSTextureCache::HashCacheKey& hash, bool mipmap, bool* pending, std::pair<u8, u8>* alpha_minmax);
+ 	GSTexture* CreateReplacementTexture(const ReplacementTexture& rtex, bool mipmap);
+ 	void ProcessAsyncLoadedTextures();

@@ -52,7 +52,9 @@
 
 - Dumping one fight (menus included): 2,120 files, 291 MB, still about 60 vblanks/s.
 - A dumped texture (the arena floor) with its colours inverted showed in the next run; `texture_packs = off` brought the original back.
-- **The log doesn't say which replacements matched**: PCSX2's "Found replacement" line is only in debug builds. A count in
-  our log would help pack makers and players.
+- **The log counts matches but doesn't name them.** With a pack installed it says, every 60 seconds and once when it closes (not if it is killed):
+  `[textures] replacements: N loaded, M textures looked up (the pack has P files)`. N stuck at 0 means nothing in the pack matches this
+  game's textures. Each texture is counted once. Without a pack there is no such line. PCSX2's own line that names each
+  match exists only in debug builds.
 - Some textures (fighter portraits beside the health bars, stage icons) share their 128x128 or 256x256 area with other, changing
   data, so the same picture was dumped many times under different names. A pack can only match the versions it has.

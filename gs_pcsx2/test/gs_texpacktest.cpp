@@ -85,11 +85,17 @@ int main(int argc, char **argv)
             break;
     }
     std::printf("pixel in the sprite after the last frame: %08x\n", lastPx);
-    pcsx2gs::close();
+    pcsx2gs::close(); // brings the counts up to date
+    const pcsx2gs::TextureCounts c = pcsx2gs::textureCounts();
+    std::printf("counts: loaded %u matched %u looked up %u pack files %u\n", c.loaded, c.matched, c.lookedUp, c.packFiles);
+    pcsx2gs::textureSummary(); // a "[textures] ... at exit" line, or nothing without a pack
     if (mode == "replace")
     {
         std::puts(seen ? "PASS replaced" : "FAIL not replaced");
-        return seen ? 0 : 1;
+        const bool counted = seen && c.loaded == 1 && c.matched == 1 && c.lookedUp >= 1 && c.packFiles >= 1;
+        if (seen)
+            std::puts(counted ? "PASS counted" : "FAIL counts");
+        return counted ? 0 : 1;
     }
     std::puts("dump run done (check the dumps folder)");
     return 0;

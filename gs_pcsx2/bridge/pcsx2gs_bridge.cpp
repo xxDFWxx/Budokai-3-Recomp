@@ -10,6 +10,7 @@ namespace quickmenu // ps2xRuntime src/lib/host/quickmenu_ui.h (not on this libr
 }
 #include "Config.h"
 #include "GS/GS.h"
+#include "GS/Renderers/HW/GSTextureReplacements.h"
 #include "GS/GSPerfMon.h"
 #include "GS/Renderers/Common/GSRenderer.h"
 #include "common/Console.h"
@@ -89,6 +90,50 @@ namespace pcsx2gs
         }
     }
 
+    namespace texstats
+    {
+        using Clock = std::chrono::steady_clock;
+        std::atomic<uint32_t> g_loaded{0}, g_matched{0}, g_lookedUp{0}, g_packFiles{0};
+        Clock::time_point g_read, g_logged;
+        void line(const char *when)
+        {
+            const TextureCounts c = textureCounts();
+            char missing[80] = "";
+            if (c.matched > c.loaded)
+                std::snprintf(missing, sizeof missing, "; %u more matched but not loaded (still loading, or unreadable)", c.matched - c.loaded);
+            std::fprintf(stderr, "[textures] replacements%s: %u loaded, %u textures looked up (the pack has %u files%s)\n", when, c.loaded,
+                         c.lookedUp, c.packFiles, missing);
+        }
+        // GS thread. Reads PCSX2's counts once a second, and only when a pack is installed.
+        void update(bool now)
+        {
+            const auto t = Clock::now();
+            if (!now && t - g_read < std::chrono::seconds(1))
+                return;
+            g_read = t;
+            if (!GSConfig.LoadTextureReplacements || !GSTextureReplacements::HasAnyReplacementTextures())
+                return;
+            u32 files = 0, looked = 0, matched = 0;
+            GSTextureReplacements::GetLookupCounts(&files, &looked, &matched);
+            g_loaded = GSTextureReplacements::GetLoadedTextureCount();
+            g_matched = matched;
+            g_lookedUp = looked;
+            if (g_packFiles.exchange(files) == 0)
+                g_logged = t;
+            if (t - g_logged >= std::chrono::seconds(60))
+            {
+                g_logged = t;
+                line("");
+            }
+        }
+    }
+    TextureCounts textureCounts() { return {texstats::g_loaded, texstats::g_matched, texstats::g_lookedUp, texstats::g_packFiles}; }
+    void textureSummary()
+    {
+        if (texstats::g_packFiles != 0)
+            texstats::line(" at exit");
+    }
+
     bool open(const Options &options)
     {
         if (g_open)
@@ -160,6 +205,7 @@ namespace pcsx2gs
         if (g_asyncRt && g_gs_device)
             g_gs_device->Recycle(g_asyncRt);
         g_asyncRt = nullptr;
+        texstats::update(true);
         GSclose();
         g_open = false;
     }
@@ -761,6 +807,7 @@ namespace pcsx2gs
         {
             GSvsync(field, registersWritten);
             shaderstats::maybeReport();
+            texstats::update(false);
         }
     }
 
