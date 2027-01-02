@@ -17,7 +17,7 @@ struct Mount {
 std::vector<Mount> parse_mounts(const std::string& text);
 
 struct StorageOption {
-    std::string label;   // "Internal storage", "SD card (SD_1.5_TB)", "External drive (Backup)"
+    std::string label;   // "Internal storage", "SD card (MyCard)", "External drive (Backup)"
     std::filesystem::path root;  // "" for internal (= the default build folder); else the drive's mount folder
     std::string kind;    // "internal", "sd", "usb", "other"
     std::string fstype;

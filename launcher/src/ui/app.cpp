@@ -223,7 +223,8 @@ void App::debug_screen(const std::string& name) {
     else if (name == "buildloc") go(Screen::BuildLocation);
     else if (name == "gamefiles") go(Screen::GameFiles);
     else if (name == "gamefiles-sd" || name == "settings-gamefiles" || name == "confirm-gamefiles") {
-        cfg_.disc_location = "/run/media/deck/SD_1.5_TB";
+        cfg_.disc_location = "/run/media/deck/SDCARD/budokai3.iso";  // the made-up card of the demo disc list
+        cfg_.disc_location.resize(cfg_.disc_location.rfind('/'));
         b3::set_disc_location(cfg_.disc_location);
         if (name == "gamefiles-sd") go(Screen::GameFiles, 1);
         else if (name == "settings-gamefiles") go(Screen::Settings, settings_row("gamefiles"));
